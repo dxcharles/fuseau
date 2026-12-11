@@ -1,0 +1,906 @@
+use std::time::{Duration, Instant};
+
+use iced::event::{self, Event};
+use iced::keyboard::{self, Key, key::Named};
+use iced::widget::{
+    button, canvas, column, container, hover, mouse_area, opaque, overlay, pick_list, row,
+    scrollable, space, stack, text, text_input,
+};
+use iced::{
+    Background, Border, Center, Color, Element, Fill, Right, Subscription, Task, Theme, Top, window,
+};
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
+
+use crate::complications::{self, Calendar};
+use crate::geo::{self, City, Hit};
+use crate::movement::{Escapement, hand_angles};
+use crate::settings::{Settings, WatchConfig, WatchSize};
+use crate::time::{Reading, SmoothClock};
+use crate::ui::face::{Context, FaceKind, WatchFace};
+use crate::ui::fonts;
+use crate::ui::theme::{Palette, ThemeKind};
+const TOAST_DURATION: Duration = Duration::from_secs(8);
+const SEARCH_RESULTS: usize = 8;
+
+fn search_input_id() -> iced::widget::Id {
+    iced::widget::Id::new("city-search")
+}
+
+/// A watch on screen: what it shows plus its cached dial.
+struct Watch {
+    /// None for the home watch, which cannot be removed.
+    id: Option<u64>,
+    title: String,
+    tz: TimeZone,
+    face: FaceKind,
+    /// South of the equator the moon waxes from the left.
+    southern: bool,
+    reading: Reading,
+    /// Static dial geometry; cleared when what it shows changes.
+    dial: canvas::Cache,
+    dial_key: u64,
+}
+
+impl Watch {
+    fn new(
+        id: Option<u64>,
+        title: String,
+        tz: TimeZone,
+        face: FaceKind,
+        southern: bool,
+        now: Timestamp,
+        local: &TimeZone,
+    ) -> Self {
+        let reading = Reading::new(now, &tz, local_date(now, local));
+        Self {
+            id,
+            title,
+            tz,
+            face,
+            southern,
+            reading,
+            dial: canvas::Cache::new(),
+            dial_key: u64::MAX,
+        }
+    }
+}
+
+fn local_date(now: Timestamp, local: &TimeZone) -> jiff::civil::Date {
+    now.to_zoned_datetime(local.clone()).date()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchMode {
+    /// Add a new watch.
+    Add,
+    /// Choose the city the home watch is named after.
+    Home,
+}
+
+struct Search {
+    mode: SearchMode,
+    query: String,
+    results: Vec<Hit>,
+    selected: usize,
+}
+
+struct Toast {
+    message: String,
+    /// Position and config of a removed watch, for Undo.
+    undo: Option<(usize, WatchConfig)>,
+    until: Instant,
+}
+
+pub struct App {
+    clock: SmoothClock,
+    now: Timestamp,
+    /// Days since new moon, shared by every watch.
+    moon_age: f64,
+    last_frame: Instant,
+    local_tz: TimeZone,
+    escapement: Escapement,
+    settings: Settings,
+    home: Watch,
+    watches: Vec<Watch>,
+    search: Option<Search>,
+    toast: Option<Toast>,
+    /// Built from the theme setting; kept so it isn't rebuilt every frame.
+    theme: Theme,
+}
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    Frame(Instant),
+    OpenSearch(SearchMode),
+    CloseSearch,
+    Query(String),
+    SearchMove(i32),
+    SearchSubmit,
+    Pick(usize),
+    Remove(u64),
+    Move(u64, i32),
+    ResetHome,
+    SetGlobalFace(FaceKind),
+    SetTheme(ThemeKind),
+    /// Set one watch's face (None: the home watch).
+    SetWatchFace(Option<u64>, FaceKind),
+    SetSize(WatchSize),
+    Undo,
+    DismissToast,
+}
+
+impl App {
+    pub fn new() -> Self {
+        let mut clock = SmoothClock::new();
+        let now = clock.now(Instant::now());
+        let local_tz = TimeZone::system();
+        let settings = Settings::load(local_tz.iana_name());
+        let home = Self::make_home(&settings, &local_tz, now);
+        let theme = Self::theme_kind(&settings).iced_theme();
+        let mut app = Self {
+            clock,
+            now,
+            moon_age: complications::moon_age_days(now),
+            last_frame: Instant::now(),
+            home,
+            local_tz,
+            escapement: Escapement::default(),
+            settings,
+            watches: Vec::new(),
+            search: None,
+            toast: None,
+            theme,
+        };
+        app.rebuild();
+        // Persist first-run defaults so the file exists to inspect/edit.
+        let _ = app.settings.save();
+        app
+    }
+
+    /// The first watch. It follows the system zone; if a home city in that
+    /// zone is set (e.g. Seattle for America/Los_Angeles) it carries that
+    /// name. A home city in another zone means "I live there", so the watch
+    /// shows that city's time.
+    fn make_home(settings: &Settings, local_tz: &TimeZone, now: Timestamp) -> Watch {
+        let face = settings
+            .home_face
+            .as_deref()
+            .and_then(FaceKind::from_id)
+            .unwrap_or_else(|| Self::global_face(settings));
+        let southern = settings.home.as_ref().is_some_and(|c| c.lat < 0.0);
+        let system = local_tz.iana_name();
+        let (title, tz) = match &settings.home {
+            Some(city) if Some(city.tz.as_str()) == system => {
+                (format!("{} · Local", city.name), local_tz.clone())
+            }
+            Some(city) => match city.time_zone() {
+                Some(tz) => (format!("{} · Home", city.name), tz),
+                None => (format!("{} · Home", city.name), local_tz.clone()),
+            },
+            None => {
+                let name = system
+                    .map(|n| n.rsplit('/').next().unwrap_or(n).replace('_', " "))
+                    .unwrap_or_else(|| "Local".into());
+                (format!("{name} · Local"), local_tz.clone())
+            }
+        };
+        Watch::new(None, title, tz, face, southern, now, local_tz)
+    }
+
+    fn global_face(settings: &Settings) -> FaceKind {
+        FaceKind::from_id(&settings.face).unwrap_or(FaceKind::Email)
+    }
+
+    /// Recreate on-screen watches from settings.
+    fn rebuild(&mut self) {
+        self.home = Self::make_home(&self.settings, &self.local_tz, self.now);
+        self.watches = self
+            .settings
+            .watches
+            .iter()
+            .filter_map(|w| {
+                let tz = w.city.time_zone()?;
+                let title = w.label.clone().unwrap_or_else(|| w.city.name.clone());
+                let face = w
+                    .face
+                    .as_deref()
+                    .and_then(FaceKind::from_id)
+                    .unwrap_or_else(|| Self::global_face(&self.settings));
+                Some(Watch::new(
+                    Some(w.id),
+                    title,
+                    tz,
+                    face,
+                    w.city.lat < 0.0,
+                    self.now,
+                    &self.local_tz,
+                ))
+            })
+            .collect();
+    }
+
+    fn persist(&mut self) {
+        if let Err(e) = self.settings.save() {
+            self.toast = Some(Toast {
+                message: format!("Couldn't save settings: {e}"),
+                undo: None,
+                until: self.last_frame + TOAST_DURATION,
+            });
+        }
+    }
+
+    pub fn title(&self) -> String {
+        "Fuseau".into()
+    }
+
+    pub fn theme(&self) -> Theme {
+        self.theme.clone()
+    }
+
+    fn theme_kind(settings: &Settings) -> ThemeKind {
+        ThemeKind::from_id(&settings.theme).unwrap_or(ThemeKind::Graphite)
+    }
+
+    fn palette(&self) -> Palette {
+        Self::theme_kind(&self.settings).palette()
+    }
+
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Frame(at) => {
+                self.last_frame = at;
+                self.now = self.clock.now(at);
+                let today = local_date(self.now, &self.local_tz);
+                self.moon_age = complications::moon_age_days(self.now);
+                for w in std::iter::once(&mut self.home).chain(&mut self.watches) {
+                    w.reading = Reading::new(self.now, &w.tz, today);
+                }
+                // Redraw a cached dial only when what it shows has changed.
+                let keys: Vec<u64> = std::iter::once(&self.home)
+                    .chain(&self.watches)
+                    .map(|w| w.face.dial_key(&self.context(w)))
+                    .collect();
+                for (w, key) in std::iter::once(&mut self.home)
+                    .chain(&mut self.watches)
+                    .zip(keys)
+                {
+                    if w.dial_key != key {
+                        w.dial_key = key;
+                        w.dial.clear();
+                    }
+                }
+                if self.toast.as_ref().is_some_and(|t| at >= t.until) {
+                    self.toast = None;
+                }
+            }
+            Message::OpenSearch(mode) => {
+                self.search = Some(Search {
+                    mode,
+                    query: String::new(),
+                    results: Vec::new(),
+                    selected: 0,
+                });
+                return iced::widget::operation::focus(search_input_id());
+            }
+            Message::CloseSearch => self.search = None,
+            Message::Query(q) => {
+                if let Some(s) = &mut self.search {
+                    s.results = geo::db().search(&q, SEARCH_RESULTS);
+                    s.selected = 0;
+                    s.query = q;
+                }
+            }
+            Message::SearchMove(delta) => {
+                if let Some(s) = &mut self.search
+                    && !s.results.is_empty()
+                {
+                    let n = s.results.len() as i32;
+                    s.selected = (s.selected as i32 + delta).rem_euclid(n) as usize;
+                }
+            }
+            Message::SearchSubmit => {
+                if let Some(s) = &self.search
+                    && !s.results.is_empty()
+                {
+                    return self.update(Message::Pick(s.selected));
+                }
+            }
+            Message::Pick(i) => {
+                let Some(search) = self.search.take() else {
+                    return Task::none();
+                };
+                let Some(hit) = search.results.into_iter().nth(i) else {
+                    return Task::none();
+                };
+                self.pick(search.mode, hit.city);
+            }
+            Message::Remove(id) => {
+                if let Some(idx) = self.settings.watches.iter().position(|w| w.id == id) {
+                    let removed = self.settings.watches.remove(idx);
+                    self.toast = Some(Toast {
+                        message: format!("Removed {}", removed.city.name),
+                        undo: Some((idx, removed)),
+                        until: self.last_frame + TOAST_DURATION,
+                    });
+                    self.persist();
+                    self.rebuild();
+                }
+            }
+            Message::Undo => {
+                if let Some(Toast {
+                    undo: Some((idx, config)),
+                    ..
+                }) = self.toast.take()
+                {
+                    let idx = idx.min(self.settings.watches.len());
+                    self.settings.watches.insert(idx, config);
+                    self.persist();
+                    self.rebuild();
+                }
+            }
+            Message::Move(id, delta) => {
+                let list = &mut self.settings.watches;
+                if let Some(i) = list.iter().position(|w| w.id == id) {
+                    let j = i as i32 + delta;
+                    if (0..list.len() as i32).contains(&j) {
+                        list.swap(i, j as usize);
+                        self.persist();
+                        self.rebuild();
+                    }
+                }
+            }
+            Message::ResetHome => {
+                self.settings.home = None;
+                self.persist();
+                self.rebuild();
+            }
+            Message::SetGlobalFace(face) => {
+                // "Match all": one face everywhere, overrides cleared.
+                self.settings.face = face.id().into();
+                self.settings.home_face = None;
+                for w in &mut self.settings.watches {
+                    w.face = None;
+                }
+                self.persist();
+                self.rebuild();
+            }
+            Message::SetTheme(theme) => {
+                self.settings.theme = theme.id().into();
+                self.theme = theme.iced_theme();
+                self.persist();
+            }
+            Message::SetWatchFace(id, face) => {
+                let face = Some(face.id().to_string());
+                match id {
+                    None => self.settings.home_face = face,
+                    Some(id) => {
+                        if let Some(w) = self.settings.watches.iter_mut().find(|w| w.id == id) {
+                            w.face = face;
+                        }
+                    }
+                }
+                self.persist();
+                self.rebuild();
+            }
+            Message::SetSize(size) => {
+                self.settings.size = size;
+                self.persist();
+            }
+            Message::DismissToast => self.toast = None,
+        }
+        Task::none()
+    }
+
+    fn pick(&mut self, mode: SearchMode, city: City) {
+        match mode {
+            SearchMode::Add => {
+                let name = city.name.clone();
+                self.settings.watches.push(WatchConfig {
+                    id: self.settings.next_id(),
+                    city,
+                    label: None,
+                    face: None,
+                });
+                self.toast = Some(Toast {
+                    message: format!("Added {name}"),
+                    undo: None,
+                    until: self.last_frame + Duration::from_secs(3),
+                });
+            }
+            SearchMode::Home => self.settings.home = Some(city),
+        }
+        self.persist();
+        self.rebuild();
+    }
+
+    pub fn subscription(&self) -> Subscription<Message> {
+        Subscription::batch([
+            // Redraw in step with the display; winit stops delivering frames
+            // while the window is minimised.
+            window::frames().map(Message::Frame),
+            event::listen_with(on_event),
+        ])
+    }
+
+    pub fn view(&self) -> Element<'_, Message> {
+        let shortcut = if cfg!(target_os = "macos") {
+            "⌘K"
+        } else {
+            "Ctrl+K"
+        };
+        let mixed = self.settings.home_face.is_some()
+            || self.settings.watches.iter().any(|w| w.face.is_some());
+        let global = Self::global_face(&self.settings);
+        // One face for every watch; "Mixed" while some watch has its own.
+        let p = self.palette();
+        let faces = face_picker(p, (!mixed).then_some(global), Message::SetGlobalFace, 13)
+            .placeholder("Mixed")
+            .width(190);
+        let sizes = row(WatchSize::ALL
+            .into_iter()
+            .map(|s| toggle(p, s.label(), s == self.settings.size, Message::SetSize(s))))
+        .spacing(4);
+        let themes = styled_pick_list(
+            p,
+            &ThemeKind::ALL[..],
+            Some(Self::theme_kind(&self.settings)),
+            Message::SetTheme,
+            13,
+        )
+        .width(130);
+        let header = row![
+            text("Fuseau")
+                .font(fonts::LABEL_ITALIC)
+                .size(32)
+                .color(p.label),
+            space::horizontal(),
+            text("Face for all:").size(13).color(p.muted),
+            faces,
+            text("Size:").size(13).color(p.muted),
+            sizes,
+            text("Theme:").size(13).color(p.muted),
+            themes,
+            text(shortcut).size(12).color(p.muted),
+            pill(p, "+  Add city", Message::OpenSearch(SearchMode::Add)),
+        ]
+        .spacing(14)
+        .align_y(Center)
+        .padding([18, 36]);
+
+        let cards =
+            std::iter::once(self.card(&self.home)).chain(self.watches.iter().map(|w| self.card(w)));
+        let grid = row(cards).spacing(36).wrap();
+
+        let main = container(column![
+            header,
+            scrollable(container(grid).padding([12, 36]).center_x(Fill)).height(Fill),
+        ])
+        .width(Fill)
+        .height(Fill)
+        .style(move |_| container::Style {
+            background: Some(p.background.into()),
+            ..Default::default()
+        });
+
+        let mut layers: Vec<Element<'_, Message>> = vec![main.into()];
+        if let Some(toast) = &self.toast {
+            layers.push(self.toast_view(toast));
+        }
+        if let Some(search) = &self.search {
+            layers.push(self.search_view(search));
+        }
+        stack(layers).into()
+    }
+
+    fn card<'a>(&'a self, w: &'a Watch) -> Element<'a, Message> {
+        let p = self.palette();
+        let r = &w.reading;
+        let size = self.settings.size.pixels();
+        let face = canvas(WatchFace {
+            kind: w.face,
+            dial: &w.dial,
+            ctx: self.context(w),
+        })
+        .width(size)
+        .height(size);
+
+        let base = column![
+            face,
+            text(&w.title)
+                .size(26)
+                .font(fonts::LABEL_ITALIC)
+                .color(p.label),
+            text(format!(
+                "{:02}:{:02}  ·  {}  ·  {}",
+                r.hour,
+                r.minute,
+                day_word(r.day_delta),
+                r.utc_label()
+            ))
+            .size(13)
+            .color(p.muted),
+        ]
+        .spacing(6)
+        .align_x(Center);
+
+        // Controls appear while the pointer is over the watch.
+        let controls: Element<'a, Message> = match w.id {
+            Some(id) => row![
+                face_picker(
+                    p,
+                    Some(w.face),
+                    move |f| Message::SetWatchFace(Some(id), f),
+                    12
+                ),
+                chip(p, "‹", Message::Move(id, -1)),
+                chip(p, "›", Message::Move(id, 1)),
+                chip(p, "✕", Message::Remove(id)),
+            ]
+            .spacing(4)
+            .into(),
+            None => {
+                let mut r = row![
+                    face_picker(p, Some(w.face), |f| Message::SetWatchFace(None, f), 12),
+                    chip(p, "Change city", Message::OpenSearch(SearchMode::Home)),
+                ];
+                if self.settings.home.is_some() {
+                    r = r.push(chip(p, "Use system", Message::ResetHome));
+                }
+                r.spacing(4).into()
+            }
+        };
+        hover(
+            base,
+            container(controls).width(Fill).align_x(Right).align_y(Top),
+        )
+    }
+
+    /// Everything a face needs to draw watch `w` now.
+    fn context<'a>(&self, w: &'a Watch) -> Context<'a> {
+        let r = &w.reading;
+        let esc = &self.escapement;
+        // Balance positions over the last ~1/60 s, for motion blur.
+        let balance_blur = std::array::from_fn(|k| {
+            let dt = (3 - k) as f64 / 240.0;
+            complications::tourbillon(r.seconds - dt, esc).balance as f32
+        });
+        Context {
+            reading: r,
+            angles: hand_angles(r.hour, r.minute, r.seconds, esc),
+            calendar: Calendar::new(r.date),
+            moon_age: self.moon_age,
+            southern: w.southern,
+            tourbillon: complications::tourbillon(r.seconds, esc),
+            balance_blur,
+        }
+    }
+
+    fn search_view<'a>(&'a self, s: &'a Search) -> Element<'a, Message> {
+        let p = self.palette();
+        let title = match s.mode {
+            SearchMode::Add => "Add a city",
+            SearchMode::Home => "Choose your home city",
+        };
+        let input = text_input("City, region, country or time zone…", &s.query)
+            .id(search_input_id())
+            .on_input(Message::Query)
+            .on_submit(Message::SearchSubmit)
+            .size(20)
+            .padding(12);
+
+        let today = local_date(self.now, &self.local_tz);
+        let results = column(s.results.iter().enumerate().map(|(i, hit)| {
+            let reading = hit
+                .city
+                .time_zone()
+                .map(|tz| Reading::new(self.now, &tz, today));
+            let (time, offset) = reading
+                .map(|r| {
+                    (
+                        format!("{:02}:{:02}", r.hour, r.minute),
+                        format!("{}  ·  {}", day_word(r.day_delta), r.utc_label()),
+                    )
+                })
+                .unwrap_or_default();
+            let selected = i == s.selected;
+            button(
+                row![
+                    column![
+                        text(&hit.city.name)
+                            .font(fonts::LABEL_ITALIC)
+                            .size(21)
+                            .color(p.label),
+                        text(hit.city.subtitle()).size(12).color(p.muted),
+                    ]
+                    .spacing(2),
+                    space::horizontal(),
+                    column![
+                        text(time).size(17).color(p.label),
+                        text(offset).size(11).color(p.muted),
+                    ]
+                    .align_x(Right)
+                    .spacing(2),
+                ]
+                .align_y(Center),
+            )
+            .on_press(Message::Pick(i))
+            .width(Fill)
+            .padding([8, 12])
+            .style(move |_, status| {
+                let hot = selected || matches!(status, button::Status::Hovered);
+                button::Style {
+                    background: hot.then(|| Background::from(Color { a: 0.07, ..p.label })),
+                    text_color: p.label,
+                    border: Border {
+                        radius: 8.0.into(),
+                        width: if selected { 1.0 } else { 0.0 },
+                        color: Color { a: 0.5, ..p.accent },
+                    },
+                    ..button::Style::default()
+                }
+            })
+            .into()
+        }))
+        .spacing(2);
+
+        let hint = if s.query.trim().is_empty() {
+            "Try “Kyoto”, “Portland, Maine”, “Madras”, “Europe/Paris” or “IST”."
+        } else if s.results.is_empty() {
+            "No matches in the offline database."
+        } else {
+            "↑ ↓ to choose · Enter to add · Esc to close"
+        };
+
+        let panel = container(
+            column![
+                text(title)
+                    .font(fonts::LABEL_ITALIC)
+                    .size(26)
+                    .color(p.label),
+                input,
+                results,
+                text(hint).size(12).color(p.muted),
+            ]
+            .spacing(12),
+        )
+        .width(600)
+        .padding(22)
+        .style(move |_| container::Style {
+            background: Some(p.panel.into()),
+            border: Border {
+                radius: 14.0.into(),
+                width: 1.0,
+                color: Color {
+                    a: 0.35,
+                    ..p.accent
+                },
+            },
+            ..Default::default()
+        });
+
+        // Clicking the dimmed backdrop closes; the panel itself swallows clicks.
+        opaque(
+            mouse_area(
+                container(opaque(panel))
+                    .width(Fill)
+                    .height(Fill)
+                    .center_x(Fill)
+                    .padding([90, 0])
+                    .style(move |_| container::Style {
+                        background: Some(p.scrim.into()),
+                        ..Default::default()
+                    }),
+            )
+            .on_press(Message::CloseSearch),
+        )
+    }
+
+    fn toast_view<'a>(&'a self, toast: &'a Toast) -> Element<'a, Message> {
+        let p = self.palette();
+        let mut content = row![text(&toast.message).size(15).color(p.label)]
+            .spacing(16)
+            .align_y(Center);
+        if toast.undo.is_some() {
+            content = content.push(chip(p, "Undo", Message::Undo));
+        }
+        content = content.push(chip(p, "✕", Message::DismissToast));
+        container(opaque(container(content).padding([10, 18]).style(
+            move |_| container::Style {
+                background: Some(p.panel.into()),
+                border: Border {
+                    radius: 22.0.into(),
+                    width: 1.0,
+                    color: Color {
+                        a: 0.35,
+                        ..p.accent
+                    },
+                },
+                ..Default::default()
+            },
+        )))
+        .width(Fill)
+        .height(Fill)
+        .align_x(Center)
+        .align_y(iced::Bottom)
+        .padding(28)
+        .into()
+    }
+}
+
+fn day_word(delta: i32) -> &'static str {
+    match delta {
+        0 => "Today",
+        1 => "Tomorrow",
+        -1 => "Yesterday",
+        _ => "",
+    }
+}
+
+/// Keyboard shortcuts. Uses the raw event stream because a focused text
+/// input captures Escape and Enter.
+fn on_event(event: Event, _status: event::Status, _window: window::Id) -> Option<Message> {
+    let Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event else {
+        return None;
+    };
+    match key.as_ref() {
+        Key::Character("k") if modifiers.command() => Some(Message::OpenSearch(SearchMode::Add)),
+        Key::Named(Named::Escape) => Some(Message::CloseSearch),
+        Key::Named(Named::ArrowDown) => Some(Message::SearchMove(1)),
+        Key::Named(Named::ArrowUp) => Some(Message::SearchMove(-1)),
+        _ => None,
+    }
+}
+
+/// Primary rounded button.
+fn pill(p: Palette, label: &str, on_press: Message) -> Element<'_, Message> {
+    button(text(label).size(15))
+        .on_press(on_press)
+        .padding([8, 16])
+        .style(move |_, status| button::Style {
+            background: Some(
+                Color {
+                    a: if matches!(status, button::Status::Hovered) {
+                        0.30
+                    } else {
+                        0.18
+                    },
+                    ..p.accent
+                }
+                .into(),
+            ),
+            text_color: p.label,
+            border: Border {
+                radius: 18.0.into(),
+                width: 1.0,
+                color: Color { a: 0.6, ..p.accent },
+            },
+            ..button::Style::default()
+        })
+        .into()
+}
+
+/// Small translucent control.
+fn chip(p: Palette, label: &str, on_press: Message) -> Element<'_, Message> {
+    button(text(label).size(13))
+        .on_press(on_press)
+        .padding([4, 10])
+        .style(move |_, status| button::Style {
+            background: Some(
+                Color {
+                    a: if matches!(status, button::Status::Hovered) {
+                        0.95
+                    } else {
+                        0.75
+                    },
+                    ..p.chip
+                }
+                .into(),
+            ),
+            text_color: p.label,
+            border: Border {
+                radius: 12.0.into(),
+                width: 1.0,
+                color: Color { a: 0.4, ..p.accent },
+            },
+            ..button::Style::default()
+        })
+        .into()
+}
+
+/// Segmented-control button.
+fn toggle(p: Palette, label: &str, active: bool, on_press: Message) -> Element<'_, Message> {
+    button(text(label).size(13))
+        .on_press(on_press)
+        .padding([5, 12])
+        .style(move |_, status| button::Style {
+            background: Some(
+                Color {
+                    a: if active {
+                        0.35
+                    } else if matches!(status, button::Status::Hovered) {
+                        0.15
+                    } else {
+                        0.0
+                    },
+                    ..p.accent
+                }
+                .into(),
+            ),
+            text_color: if active { p.label } else { p.muted },
+            border: Border {
+                radius: 14.0.into(),
+                width: 1.0,
+                color: Color {
+                    a: if active { 0.7 } else { 0.3 },
+                    ..p.accent
+                },
+            },
+            ..button::Style::default()
+        })
+        .into()
+}
+
+/// Dropdown of every face.
+fn face_picker<'a>(
+    p: Palette,
+    selected: Option<FaceKind>,
+    on_select: impl Fn(FaceKind) -> Message + 'a,
+    size: u32,
+) -> pick_list::PickList<'a, FaceKind, &'static [FaceKind], FaceKind, Message> {
+    styled_pick_list(p, &FaceKind::ALL[..], selected, on_select, size)
+}
+
+/// A dropdown in the window's theme.
+fn styled_pick_list<'a, T>(
+    p: Palette,
+    options: &'static [T],
+    selected: Option<T>,
+    on_select: impl Fn(T) -> Message + 'a,
+    size: u32,
+) -> pick_list::PickList<'a, T, &'static [T], T, Message>
+where
+    T: ToString + PartialEq + Clone + 'a,
+{
+    pick_list(options, selected, on_select)
+        .text_size(size)
+        .padding([5, 12])
+        .style(move |_, status| pick_list::Style {
+            text_color: p.label,
+            placeholder_color: p.muted,
+            handle_color: p.accent,
+            background: Color {
+                a: if matches!(
+                    status,
+                    pick_list::Status::Hovered | pick_list::Status::Opened { .. }
+                ) {
+                    0.22
+                } else {
+                    0.10
+                },
+                ..p.accent
+            }
+            .into(),
+            border: Border {
+                radius: 14.0.into(),
+                width: 1.0,
+                color: Color { a: 0.5, ..p.accent },
+            },
+        })
+        .menu_style(move |_| overlay::menu::Style {
+            background: p.panel.into(),
+            border: Border {
+                radius: 8.0.into(),
+                width: 1.0,
+                color: Color { a: 0.4, ..p.accent },
+            },
+            text_color: p.label,
+            selected_text_color: p.label,
+            selected_background: Color {
+                a: 0.35,
+                ..p.accent
+            }
+            .into(),
+            shadow: iced::Shadow::default(),
+        })
+}

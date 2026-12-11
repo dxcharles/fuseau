@@ -1,0 +1,924 @@
+//! Drawing parts shared by every face: palette, geometry, case, markers,
+//! hands, shadows.
+
+use std::f32::consts::{FRAC_PI_4, TAU};
+
+use iced::alignment::Vertical;
+use iced::widget::canvas::{Fill, Frame, LineCap, Path, Stroke, Text, gradient};
+use iced::{Color, Font, Pixels, Point, Size, Vector};
+
+// ---------------------------------------------------------------- palette
+
+pub const INK: Color = rgb(0x1E, 0x1D, 0x24);
+pub const BLUED: Color = rgb(0x1B, 0x26, 0x6E);
+pub const BLUED_LIGHT: Color = rgb(0x4A, 0x62, 0xC8);
+
+pub const fn rgb(r: u8, g: u8, b: u8) -> Color {
+    Color::from_rgb8(r, g, b)
+}
+
+pub fn rgba(c: Color, a: f32) -> Color {
+    Color { a, ..c }
+}
+
+pub fn lerp(a: Color, b: Color, t: f32) -> Color {
+    Color {
+        r: a.r + (b.r - a.r) * t,
+        g: a.g + (b.g - a.g) * t,
+        b: a.b + (b.b - a.b) * t,
+        a: a.a + (b.a - a.a) * t,
+    }
+}
+
+/// Case metal, lit from the top left.
+#[derive(Debug, Clone, Copy)]
+pub struct Metal {
+    pub light: Color,
+    pub mid: Color,
+    pub dark: Color,
+    /// Darker end of the flat bezel.
+    pub bezel: Color,
+}
+
+pub const ROSE_GOLD: Metal = Metal {
+    light: rgb(0xF8, 0xD9, 0xC0),
+    mid: rgb(0xD6, 0x9D, 0x7A),
+    dark: rgb(0x7E, 0x4E, 0x38),
+    bezel: rgb(0xA0, 0x68, 0x4C),
+};
+
+/// Bead-blasted stainless steel.
+pub const STEEL: Metal = Metal {
+    light: rgb(0xE2, 0xE4, 0xE7),
+    mid: rgb(0xA6, 0xAB, 0xB2),
+    dark: rgb(0x47, 0x4B, 0x52),
+    bezel: rgb(0x78, 0x7D, 0x85),
+};
+
+pub const WHITE_GOLD: Metal = Metal {
+    light: rgb(0xF6, 0xF7, 0xF8),
+    mid: rgb(0xBF, 0xC3, 0xC8),
+    dark: rgb(0x5E, 0x62, 0x69),
+    bezel: rgb(0x8C, 0x91, 0x98),
+};
+
+// --------------------------------------------------------------- geometry
+
+/// Key dimensions of a watch drawn into a square of side `size`.
+#[derive(Debug, Clone, Copy)]
+pub struct Geom {
+    pub c: Point,
+    /// Outer case radius.
+    pub case: f32,
+    /// Visible dial radius.
+    pub dial: f32,
+}
+
+impl Geom {
+    pub fn new(size: Size) -> Self {
+        let side = size.width.min(size.height);
+        let case = side / 2.0 * 0.88; // leave room for the crown and shadow
+        Self {
+            c: Point::new(size.width / 2.0, size.height / 2.0),
+            case,
+            dial: case * 0.86,
+        }
+    }
+
+    /// Point at `radius` from the centre, `angle` radians clockwise from 12.
+    pub fn polar(&self, radius: f32, angle: f32) -> Point {
+        polar(self.c, radius, angle)
+    }
+
+    /// Point offset from the centre by fractions of the dial radius.
+    pub fn at(&self, dx: f32, dy: f32) -> Point {
+        Point::new(self.c.x + dx * self.dial, self.c.y + dy * self.dial)
+    }
+}
+
+/// Point at `radius` from `center`, `angle` radians clockwise from 12.
+pub fn polar(center: Point, radius: f32, angle: f32) -> Point {
+    Point::new(
+        center.x + radius * angle.sin(),
+        center.y - radius * angle.cos(),
+    )
+}
+
+/// Linear gradient across a disc of `radius` around `center`.
+pub fn metal_fill(center: Point, radius: f32, stops: [Color; 3], flip: bool) -> Fill {
+    let d = radius * FRAC_PI_4.cos();
+    let (a, b) = (
+        Point::new(center.x - d, center.y - d),
+        Point::new(center.x + d, center.y + d),
+    );
+    let (start, end) = if flip { (b, a) } else { (a, b) };
+    gradient::Linear::new(start, end)
+        .add_stop(0.0, stops[0])
+        .add_stop(0.5, stops[1])
+        .add_stop(1.0, stops[2])
+        .into()
+}
+
+/// Radial falloff approximated by stacked discs (canvas has no radial
+/// gradients).
+pub fn radial_disc(frame: &mut Frame, center: Point, radius: f32, edge: Color, middle: Color) {
+    const STEPS: usize = 40;
+    for i in 0..STEPS {
+        let t = i as f32 / (STEPS - 1) as f32;
+        let rad = radius * (1.0 - t * 0.98);
+        frame.fill(
+            &Path::circle(center, rad),
+            lerp(edge, middle, (t * 1.6).min(1.0)),
+        );
+    }
+}
+
+/// Inner shadow where a recessed surface meets its rim.
+pub fn inner_shadow(frame: &mut Frame, center: Point, radius: f32, depth: f32, alpha: f32) {
+    for i in 0..8 {
+        let t = i as f32 / 8.0;
+        frame.stroke(
+            &Path::circle(center, radius - depth * 0.75 * i as f32),
+            Stroke::default()
+                .with_color(rgba(Color::BLACK, alpha * (1.0 - t)))
+                .with_width(depth),
+        );
+    }
+}
+
+// ------------------------------------------------------------------- case
+
+/// Winding crown shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Crown {
+    /// Small cylindrical crown with straight flutes.
+    Fluted,
+    /// Large tapering pilot's crown, easy to grip in gloves.
+    Onion,
+}
+
+/// Drop shadow, fluted crown and case up to the dial opening.
+pub fn draw_case(frame: &mut Frame, g: &Geom, metal: Metal) {
+    draw_case_with(frame, g, metal, Crown::Fluted);
+}
+
+/// Drop shadow, crown and case up to the dial opening.
+pub fn draw_case_with(frame: &mut Frame, g: &Geom, metal: Metal, crown: Crown) {
+    for i in 0..10 {
+        let t = i as f32 / 10.0;
+        frame.fill(
+            &Path::circle(
+                Point::new(g.c.x + g.case * 0.015, g.c.y + g.case * 0.035),
+                g.case * (1.0 + 0.06 * t),
+            ),
+            rgba(Color::BLACK, 0.06 * (1.0 - t)),
+        );
+    }
+
+    match crown {
+        Crown::Fluted => draw_crown(frame, g, metal),
+        Crown::Onion => draw_onion_crown(frame, g, metal),
+    }
+
+    let stops = [metal.light, metal.mid, metal.dark];
+    frame.fill(
+        &Path::circle(g.c, g.case),
+        metal_fill(g.c, g.case, stops, false),
+    );
+    frame.fill(
+        &Path::circle(g.c, g.case * 0.955),
+        metal_fill(g.c, g.case, stops, true),
+    );
+    frame.fill(
+        &Path::circle(g.c, g.case * 0.935),
+        metal_fill(g.c, g.case, [metal.light, metal.mid, metal.bezel], false),
+    );
+    frame.stroke(
+        &Path::circle(g.c, g.dial * 1.005),
+        Stroke::default()
+            .with_color(rgba(metal.dark, 0.9))
+            .with_width(g.dial * 0.012),
+    );
+}
+
+fn draw_crown(frame: &mut Frame, g: &Geom, metal: Metal) {
+    let w = g.case * 0.10;
+    let h = g.case * 0.24;
+    let x = g.c.x + g.case * 0.97;
+    let top = Point::new(x, g.c.y - h / 2.0);
+    let fill: Fill = gradient::Linear::new(top, Point::new(x, g.c.y + h / 2.0))
+        .add_stop(0.0, metal.light)
+        .add_stop(0.45, metal.mid)
+        .add_stop(1.0, metal.dark)
+        .into();
+    frame.fill_rectangle(
+        Point::new(g.c.x + g.case * 0.92, g.c.y - h * 0.18),
+        Size::new(w * 0.6, h * 0.36),
+        fill,
+    );
+    let crown = Path::new(|b| {
+        b.rounded_rectangle(top, Size::new(w, h), (w * 0.35).into());
+    });
+    frame.fill(&crown, fill);
+    let ridges = 9;
+    for i in 1..ridges {
+        let y = top.y + h * i as f32 / ridges as f32;
+        frame.stroke(
+            &Path::line(Point::new(x + w * 0.15, y), Point::new(x + w * 0.95, y)),
+            Stroke::default()
+                .with_color(rgba(metal.dark, 0.55))
+                .with_width(g.case * 0.006),
+        );
+    }
+}
+
+/// Seen from above: a dome tapering away from the case, its flutes
+/// following the outline.
+fn draw_onion_crown(frame: &mut Frame, g: &Geom, metal: Metal) {
+    let h = g.case * 0.36;
+    let w = g.case * 0.17;
+    let x0 = g.c.x + g.case * 0.955;
+    let top = Point::new(x0, g.c.y - h / 2.0);
+    let fill: Fill = gradient::Linear::new(top, Point::new(x0, g.c.y + h / 2.0))
+        .add_stop(0.0, metal.light)
+        .add_stop(0.45, metal.mid)
+        .add_stop(1.0, metal.dark)
+        .into();
+    frame.fill_rectangle(
+        Point::new(g.c.x + g.case * 0.90, g.c.y - h * 0.16),
+        Size::new(g.case * 0.07, h * 0.32),
+        fill,
+    );
+    // Half-height `k` of the outline (1 = full crown).
+    let outline = |k: f32| {
+        let hh = h / 2.0 * k;
+        Path::new(|b| {
+            b.move_to(Point::new(x0, g.c.y - hh));
+            b.bezier_curve_to(
+                Point::new(x0 + w * 0.75, g.c.y - hh * 1.05),
+                Point::new(x0 + w, g.c.y - hh * 0.45),
+                Point::new(x0 + w, g.c.y),
+            );
+            b.bezier_curve_to(
+                Point::new(x0 + w, g.c.y + hh * 0.45),
+                Point::new(x0 + w * 0.75, g.c.y + hh * 1.05),
+                Point::new(x0, g.c.y + hh),
+            );
+        })
+    };
+    frame.fill(&outline(1.0), fill);
+    for k in [0.25, 0.5, 0.75] {
+        frame.stroke(
+            &outline(k),
+            Stroke::default()
+                .with_color(rgba(metal.dark, 0.5))
+                .with_width(g.case * 0.006),
+        );
+    }
+}
+
+// ---------------------------------------------------------------- markers
+
+/// A four-pointed star, a classic minute marker.
+pub fn star(center: Point, size: f32, rotation: f32) -> Path {
+    Path::new(|b| {
+        for i in 0..8 {
+            let a = rotation + i as f32 * TAU / 8.0;
+            let rad = if i % 2 == 0 { size } else { size * 0.28 };
+            let p = polar(center, rad, a);
+            if i == 0 {
+                b.move_to(p);
+            } else {
+                b.line_to(p);
+            }
+        }
+        b.close();
+    })
+}
+
+/// A rhombus pointing at `center`, `len` long radially.
+pub fn diamond(center: Point, radius: f32, angle: f32, len: f32, width: f32) -> Path {
+    let tip_out = polar(center, radius + len / 2.0, angle);
+    let tip_in = polar(center, radius - len / 2.0, angle);
+    let mid = polar(center, radius, angle);
+    let perp = Vector::new(angle.cos() * width / 2.0, angle.sin() * width / 2.0);
+    Path::new(|b| {
+        b.move_to(tip_out);
+        b.line_to(mid + perp);
+        b.line_to(tip_in);
+        b.line_to(mid - perp);
+        b.close();
+    })
+}
+
+/// Centred text.
+pub fn label(frame: &mut Frame, content: &str, at: Point, size: f32, font: Font, color: Color) {
+    frame.fill_text(Text {
+        content: content.into(),
+        position: at,
+        color,
+        size: Pixels(size),
+        font,
+        align_x: iced::alignment::Horizontal::Center.into(),
+        align_y: Vertical::Center,
+        ..Text::default()
+    });
+}
+
+// ------------------------------------------------------------------ hands
+
+/// A "pomme" hand: tapered shaft, hollow moon ring, needle tip.
+/// Drawn pointing up (−y) around the origin.
+pub struct Pomme {
+    pub length: f32,
+    pub ring_at: f32,
+    pub ring_radius: f32,
+    pub ring_width: f32,
+    pub base_width: f32,
+    pub tip_width: f32,
+    pub tail: f32,
+}
+
+impl Pomme {
+    pub fn draw(&self, frame: &mut Frame, color: Color, highlight: bool) {
+        let ring_lo = self.ring_at - self.ring_radius + self.ring_width * 0.3;
+        let ring_hi = self.ring_at + self.ring_radius - self.ring_width * 0.3;
+        let shaft = Path::new(|b| {
+            b.move_to(Point::new(-self.base_width / 2.0, self.tail));
+            b.line_to(Point::new(self.base_width / 2.0, self.tail));
+            b.line_to(Point::new(self.tip_width / 2.0, -ring_lo));
+            b.line_to(Point::new(-self.tip_width / 2.0, -ring_lo));
+            b.close();
+        });
+        let needle = Path::new(|b| {
+            b.move_to(Point::new(-self.tip_width / 2.0, -ring_hi));
+            b.line_to(Point::new(self.tip_width / 2.0, -ring_hi));
+            b.line_to(Point::new(0.0, -self.length));
+            b.close();
+        });
+        frame.fill(&shaft, color);
+        frame.fill(&needle, color);
+        frame.stroke(
+            &Path::circle(
+                Point::new(0.0, -self.ring_at),
+                self.ring_radius - self.ring_width / 2.0,
+            ),
+            Stroke::default()
+                .with_color(color)
+                .with_width(self.ring_width),
+        );
+        frame.fill(&Path::circle(Point::ORIGIN, self.base_width * 1.1), color);
+
+        if highlight {
+            frame.stroke(
+                &Path::line(
+                    Point::new(-self.base_width * 0.12, 0.0),
+                    Point::new(-self.tip_width * 0.12, -ring_lo),
+                ),
+                Stroke::default()
+                    .with_color(rgba(BLUED_LIGHT, 0.7))
+                    .with_width(self.tip_width * 0.35)
+                    .with_line_cap(LineCap::Round),
+            );
+        }
+    }
+
+    /// Hour and minute hands proportioned for a dial of radius `r`.
+    pub fn hour(r: f32) -> Self {
+        Self {
+            length: r * 0.52,
+            ring_at: r * 0.375,
+            ring_radius: r * 0.052,
+            ring_width: r * 0.017,
+            base_width: r * 0.030,
+            tip_width: r * 0.014,
+            tail: r * 0.06,
+        }
+    }
+
+    pub fn minute(r: f32, length: f32) -> Self {
+        Self {
+            length: r * length,
+            ring_at: r * (length - 0.20),
+            ring_radius: r * 0.040,
+            ring_width: r * 0.013,
+            base_width: r * 0.024,
+            tip_width: r * 0.010,
+            tail: r * 0.07,
+        }
+    }
+
+    /// A small hand for a subdial of radius `s`.
+    pub fn sub(s: f32) -> Self {
+        Self {
+            length: s * 0.82,
+            ring_at: s * 0.55,
+            ring_radius: s * 0.09,
+            ring_width: s * 0.035,
+            base_width: s * 0.07,
+            tip_width: s * 0.035,
+            tail: s * 0.12,
+        }
+    }
+}
+
+/// The slim seconds hand with a hollow counterweight ring.
+pub fn draw_seconds_hand(frame: &mut Frame, r: f32, color: Color) {
+    let tip = r * 0.93;
+    let tail = r * 0.20;
+    let needle = Path::new(|b| {
+        b.move_to(Point::new(-r * 0.007, tail - r * 0.04));
+        b.line_to(Point::new(r * 0.007, tail - r * 0.04));
+        b.line_to(Point::new(r * 0.0022, -tip));
+        b.line_to(Point::new(-r * 0.0022, -tip));
+        b.close();
+    });
+    frame.fill(&needle, color);
+    frame.stroke(
+        &Path::circle(Point::new(0.0, tail), r * 0.026),
+        Stroke::default().with_color(color).with_width(r * 0.009),
+    );
+}
+
+/// Draws a hand rotated by `angle` about `pivot`, with the shadow it casts
+/// from `height` (in dial radii `r`) above the dial, lit from the top left.
+/// Two passes approximate a soft penumbra.
+pub fn with_shadow(
+    frame: &mut Frame,
+    pivot: Point,
+    r: f32,
+    height: f32,
+    angle: f32,
+    color: Color,
+    draw: impl Fn(&mut Frame, Color, bool),
+) {
+    for (spread, alpha) in [(1.35, 0.07), (1.0, 0.13)] {
+        let off = Vector::new(r * height * 0.55 * spread, r * height * spread);
+        frame.with_save(|f| {
+            f.translate(Vector::new(pivot.x, pivot.y) + off);
+            f.rotate(angle);
+            draw(f, rgba(Color::BLACK, alpha), false);
+        });
+    }
+    frame.with_save(|f| {
+        f.translate(Vector::new(pivot.x, pivot.y));
+        f.rotate(angle);
+        draw(f, color, true);
+    });
+}
+
+/// Domed blued cap with a specular glint.
+pub fn draw_cap(frame: &mut Frame, at: Point, radius: f32) {
+    frame.fill(&Path::circle(at, radius), BLUED);
+    frame.fill(
+        &Path::circle(
+            Point::new(at.x - radius * 0.28, at.y - radius * 0.33),
+            radius * 0.39,
+        ),
+        rgba(BLUED_LIGHT, 0.85),
+    );
+    frame.fill(
+        &Path::circle(
+            Point::new(at.x - radius * 0.33, at.y - radius * 0.39),
+            radius * 0.14,
+        ),
+        rgba(Color::WHITE, 0.8),
+    );
+}
+
+/// Crystal: a faint reflection band across the dial.
+pub fn draw_glare(frame: &mut Frame, g: &Geom) {
+    let r = g.dial;
+    let glare: Fill = gradient::Linear::new(
+        Point::new(g.c.x - r, g.c.y - r),
+        Point::new(g.c.x + r * 0.2, g.c.y + r * 0.2),
+    )
+    .add_stop(0.0, rgba(Color::WHITE, 0.10))
+    .add_stop(0.45, rgba(Color::WHITE, 0.0))
+    .into();
+    frame.fill(&Path::circle(g.c, r), glare);
+}
+
+// ------------------------------------------------------------------- gold
+
+pub const YELLOW_GOLD: Metal = Metal {
+    light: rgb(0xFB, 0xEB, 0xB8),
+    mid: rgb(0xD9, 0xB2, 0x5E),
+    dark: rgb(0x7C, 0x5A, 0x1E),
+    bezel: rgb(0xA8, 0x82, 0x38),
+};
+
+/// How brightly a facet facing `normal` (radians clockwise from 12, in dial
+/// coordinates) catches light from the top left: 0 (dark) to 1 (bright).
+pub fn facet_light(normal: f32) -> f32 {
+    // Light comes from −45° (top left).
+    0.5 + 0.5 * (normal + FRAC_PI_4).cos()
+}
+
+/// Colours of the left and right facets of something pointing at `angle`.
+pub fn facets(metal: Metal, angle: f32) -> (Color, Color) {
+    use std::f32::consts::FRAC_PI_2;
+    let shade = |n: f32| lerp(metal.dark, metal.light, facet_light(n));
+    (shade(angle - FRAC_PI_2), shade(angle + FRAC_PI_2))
+}
+
+/// An applied (raised, faceted) baton index on the dial, `len` long
+/// radially and centred at `radius`.
+pub fn applied_baton(
+    frame: &mut Frame,
+    center: Point,
+    radius: f32,
+    angle: f32,
+    len: f32,
+    width: f32,
+    metal: Metal,
+) {
+    let along = |rad: f32, side: f32| {
+        polar(center, rad, angle) + Vector::new(angle.cos() * side, angle.sin() * side)
+    };
+    let (lo, hi, w) = (radius - len / 2.0, radius + len / 2.0, width / 2.0);
+    // Shadow cast down-right.
+    let off = Vector::new(width * 0.22, width * 0.35);
+    let quad = |a: Point, b: Point, c: Point, d: Point| {
+        Path::new(|p| {
+            p.move_to(a);
+            p.line_to(b);
+            p.line_to(c);
+            p.line_to(d);
+            p.close();
+        })
+    };
+    frame.fill(
+        &quad(
+            along(lo, -w) + off,
+            along(hi, -w) + off,
+            along(hi, w) + off,
+            along(lo, w) + off,
+        ),
+        rgba(Color::BLACK, 0.22),
+    );
+    let (left, right) = facets(metal, angle);
+    let ridge_lo = lo + w * 0.6;
+    let ridge_hi = hi - w * 0.6;
+    frame.fill(
+        &quad(
+            along(lo, -w),
+            along(hi, -w),
+            along(ridge_hi, 0.0),
+            along(ridge_lo, 0.0),
+        ),
+        left,
+    );
+    frame.fill(
+        &quad(
+            along(lo, w),
+            along(hi, w),
+            along(ridge_hi, 0.0),
+            along(ridge_lo, 0.0),
+        ),
+        right,
+    );
+    // End facets.
+    let tri = |a: Point, b: Point, c: Point| {
+        Path::new(|p| {
+            p.move_to(a);
+            p.line_to(b);
+            p.line_to(c);
+            p.close();
+        })
+    };
+    frame.fill(
+        &tri(along(hi, -w), along(hi, w), along(ridge_hi, 0.0)),
+        lerp(metal.dark, metal.light, facet_light(angle)),
+    );
+    frame.fill(
+        &tri(along(lo, -w), along(lo, w), along(ridge_lo, 0.0)),
+        lerp(
+            metal.dark,
+            metal.light,
+            facet_light(angle + std::f32::consts::PI),
+        ),
+    );
+}
+
+/// An applied round index: a small domed gold stud.
+pub fn applied_dot(frame: &mut Frame, at: Point, radius: f32, metal: Metal) {
+    frame.fill(
+        &Path::circle(
+            Point::new(at.x + radius * 0.25, at.y + radius * 0.4),
+            radius,
+        ),
+        rgba(Color::BLACK, 0.25),
+    );
+    frame.fill(
+        &Path::circle(at, radius),
+        metal_fill(at, radius, [metal.light, metal.mid, metal.dark], false),
+    );
+    frame.fill(
+        &Path::circle(at, radius * 0.62),
+        metal_fill(
+            at,
+            radius * 0.62,
+            [metal.light, metal.mid, metal.dark],
+            true,
+        ),
+    );
+    frame.fill(
+        &Path::circle(
+            Point::new(at.x - radius * 0.3, at.y - radius * 0.3),
+            radius * 0.22,
+        ),
+        rgba(Color::WHITE, 0.7),
+    );
+}
+
+/// Domed metal cap at the hand pivot.
+pub fn draw_metal_cap(frame: &mut Frame, at: Point, radius: f32, metal: Metal) {
+    frame.fill(
+        &Path::circle(at, radius),
+        metal_fill(at, radius, [metal.light, metal.mid, metal.dark], false),
+    );
+    frame.fill(
+        &Path::circle(
+            Point::new(at.x - radius * 0.3, at.y - radius * 0.35),
+            radius * 0.25,
+        ),
+        rgba(Color::WHITE, 0.75),
+    );
+}
+
+// ------------------------------------------------------- faceted hands
+
+/// Colour of the hand's two facets: `None` draws a flat silhouette (used
+/// for shadows).
+pub type Facets = Option<(Color, Color)>;
+
+fn fill_facets(frame: &mut Frame, left: Path, right: Path, color: Color, f: Facets) {
+    let (l, r) = f.unwrap_or((color, color));
+    frame.fill(&left, l);
+    frame.fill(&right, r);
+}
+
+/// A dauphine hand: a long faceted blade, widest a quarter of the way out.
+/// Drawn pointing up (−y) around the origin.
+pub struct Dauphine {
+    pub length: f32,
+    pub width: f32,
+    pub tail: f32,
+}
+
+impl Dauphine {
+    pub fn draw(&self, frame: &mut Frame, color: Color, f: Facets) {
+        let w = self.width / 2.0;
+        let shoulder = -self.length * 0.22;
+        let tip = Point::new(0.0, -self.length);
+        let tail = Point::new(0.0, self.tail);
+        let side = |s: f32| {
+            Path::new(|b| {
+                b.move_to(tail);
+                b.line_to(Point::new(s * w * 0.55, self.tail * 0.3));
+                b.line_to(Point::new(s * w, shoulder));
+                b.line_to(tip);
+                b.close();
+            })
+        };
+        fill_facets(frame, side(-1.0), side(1.0), color, f);
+    }
+}
+
+/// A leaf ("feuille") hand: slender, curved sides meeting in a point.
+pub struct Leaf {
+    pub length: f32,
+    pub width: f32,
+    pub tail: f32,
+}
+
+impl Leaf {
+    pub fn draw(&self, frame: &mut Frame, color: Color, f: Facets) {
+        let w = self.width / 2.0;
+        let tip = Point::new(0.0, -self.length);
+        let base = Point::new(0.0, self.tail);
+        let side = |s: f32| {
+            Path::new(|b| {
+                b.move_to(base);
+                b.quadratic_curve_to(
+                    Point::new(s * w * 0.9, self.tail * 0.2),
+                    Point::new(s * w, -self.length * 0.40),
+                );
+                b.quadratic_curve_to(Point::new(s * w * 0.9, -self.length * 0.78), tip);
+                b.line_to(Point::new(0.0, -self.length * 0.40));
+                b.close();
+            })
+        };
+        fill_facets(frame, side(-1.0), side(1.0), color, f);
+        frame.fill(
+            &Path::circle(Point::ORIGIN, w * 0.9),
+            f.map_or(color, |p| p.0),
+        );
+    }
+}
+
+/// A lance hand: a straight shaft ending in a long faceted lance head.
+pub struct Lance {
+    pub length: f32,
+    pub shaft: f32,
+    pub head: f32,
+    pub head_len: f32,
+    pub tail: f32,
+}
+
+impl Lance {
+    pub fn draw(&self, frame: &mut Frame, color: Color, f: Facets) {
+        let (s, h) = (self.shaft / 2.0, self.head / 2.0);
+        let base = -(self.length - self.head_len);
+        let side = |k: f32| {
+            Path::new(|b| {
+                b.move_to(Point::new(0.0, self.tail));
+                b.line_to(Point::new(k * s, self.tail));
+                b.line_to(Point::new(k * s, base + self.head_len * 0.15));
+                b.line_to(Point::new(k * h, base - self.head_len * 0.15));
+                b.line_to(Point::new(0.0, -self.length));
+                b.close();
+            })
+        };
+        fill_facets(frame, side(-1.0), side(1.0), color, f);
+        frame.fill(
+            &Path::circle(Point::ORIGIN, self.shaft * 1.4),
+            f.map_or(color, |p| p.0),
+        );
+    }
+}
+
+/// Hand in `metal`, rotated to `angle` about `pivot`, with its shadow.
+pub fn metal_hand(
+    frame: &mut Frame,
+    pivot: Point,
+    r: f32,
+    height: f32,
+    angle: f32,
+    metal: Metal,
+    draw: impl Fn(&mut Frame, Color, Facets),
+) {
+    let lit = facets(metal, angle);
+    with_shadow(frame, pivot, r, height, angle, metal.mid, |f, c, real| {
+        draw(f, c, real.then_some(lit))
+    });
+}
+
+// ------------------------------------------------------------- subdials
+
+/// Recessed subdial with circular "azurage" graining.
+pub fn sunk_subdial(frame: &mut Frame, c: Point, s: f32, r: f32, base: Color, rim: Color) {
+    frame.fill(&Path::circle(c, s), base);
+    let rings = (s / (r * 0.008)) as usize;
+    for k in 1..rings {
+        frame.stroke(
+            &Path::circle(c, s * k as f32 / rings as f32),
+            Stroke::default()
+                .with_color(rgba(Color::BLACK, 0.06))
+                .with_width(r * 0.0025),
+        );
+    }
+    inner_shadow(frame, c, s, r * 0.005, 0.14);
+    frame.stroke(
+        &Path::circle(c, s),
+        Stroke::default().with_color(rim).with_width(r * 0.004),
+    );
+}
+
+/// Sixty ticks around a small-seconds subdial, numerals every 15 s.
+pub fn seconds_scale(frame: &mut Frame, c: Point, s: f32, ink: Color) {
+    for i in 0..60 {
+        let a = i as f32 / 60.0 * TAU;
+        let major = i % 5 == 0;
+        frame.stroke(
+            &Path::line(
+                polar(c, s * if major { 0.80 } else { 0.86 }, a),
+                polar(c, s * 0.94, a),
+            ),
+            Stroke::default()
+                .with_color(ink)
+                .with_width(s * if major { 0.025 } else { 0.012 }),
+        );
+    }
+    for n in (15..=60).step_by(15) {
+        let a = n as f32 / 60.0 * TAU;
+        label(
+            frame,
+            &n.to_string(),
+            polar(c, s * 0.60, a),
+            s * 0.24,
+            crate::ui::fonts::DIAL_ROMAN,
+            ink,
+        );
+    }
+}
+
+/// A plain tapered seconds needle for a subdial of radius `s`.
+pub fn draw_sub_seconds(frame: &mut Frame, s: f32, color: Color) {
+    let needle = Path::new(|b| {
+        b.move_to(Point::new(-s * 0.035, s * 0.22));
+        b.line_to(Point::new(s * 0.035, s * 0.22));
+        b.line_to(Point::new(s * 0.012, -s * 0.90));
+        b.line_to(Point::new(-s * 0.012, -s * 0.90));
+        b.close();
+    });
+    frame.fill(&needle, color);
+    frame.fill(&Path::circle(Point::ORIGIN, s * 0.07), color);
+}
+
+// ------------------------------------------------------------ day/night
+
+/// Round aperture showing a sun by day, a moon and stars by night. An
+/// analog dial is ambiguous about AM/PM; on a world clock this matters.
+pub fn day_night_aperture(frame: &mut Frame, c: Point, rad: f32, is_day: bool, rim: Color) {
+    let (top, bottom) = if is_day {
+        (rgb(0x8C, 0xC4, 0xEE), rgb(0xD8, 0xEC, 0xF8))
+    } else {
+        (rgb(0x0B, 0x13, 0x3A), rgb(0x24, 0x34, 0x72))
+    };
+    let sky: Fill = gradient::Linear::new(Point::new(c.x, c.y - rad), Point::new(c.x, c.y + rad))
+        .add_stop(0.0, top)
+        .add_stop(1.0, bottom)
+        .into();
+    frame.fill(&Path::circle(c, rad), sky);
+
+    if is_day {
+        let sun = Point::new(c.x + rad * 0.15, c.y - rad * 0.1);
+        frame.fill(
+            &Path::circle(sun, rad * 0.55),
+            rgba(rgb(0xFF, 0xE7, 0x9A), 0.45),
+        );
+        frame.fill(&Path::circle(sun, rad * 0.38), rgb(0xF1, 0xB8, 0x3C));
+    } else {
+        let moon = Point::new(c.x - rad * 0.1, c.y - rad * 0.05);
+        frame.fill(&Path::circle(moon, rad * 0.42), rgb(0xF2, 0xDE, 0xA8));
+        frame.fill(
+            &Path::circle(
+                Point::new(moon.x + rad * 0.2, moon.y - rad * 0.12),
+                rad * 0.36,
+            ),
+            top,
+        );
+        for (dx, dy, s) in [(0.45, -0.35, 0.10), (0.30, 0.40, 0.07), (-0.55, 0.30, 0.06)] {
+            frame.fill(
+                &star(
+                    Point::new(c.x + rad * dx, c.y + rad * dy),
+                    rad * s * 1.6,
+                    0.0,
+                ),
+                rgb(0xFF, 0xF4, 0xD0),
+            );
+        }
+    }
+    let rim_w = rad * 0.16;
+    frame.stroke(
+        &Path::circle(c, rad),
+        Stroke::default().with_color(rim).with_width(rim_w),
+    );
+    frame.stroke(
+        &Path::new(|b| {
+            b.arc(iced::widget::canvas::path::Arc {
+                center: c,
+                radius: rad - rim_w,
+                start_angle: (TAU * 0.55).into(),
+                end_angle: (TAU * 0.95).into(),
+            })
+        }),
+        Stroke::default()
+            .with_color(rgba(Color::BLACK, 0.25))
+            .with_width(rim_w * 0.83),
+    );
+}
+
+/// A framed window with a white disc showing `text` (date, month…).
+pub fn date_window(
+    frame: &mut Frame,
+    center: Point,
+    size: Size,
+    text_size: f32,
+    text: &str,
+    frame_color: Color,
+) {
+    let tl = Point::new(center.x - size.width / 2.0, center.y - size.height / 2.0);
+    let pad = size.height * 0.09;
+    frame.fill_rectangle(
+        Point::new(tl.x - pad, tl.y - pad),
+        Size::new(size.width + 2.0 * pad, size.height + 2.0 * pad),
+        frame_color,
+    );
+    frame.fill_rectangle(tl, size, rgb(0xFE, 0xFE, 0xFC));
+    let shade: Fill = gradient::Linear::new(tl, Point::new(tl.x, tl.y + size.height * 0.35))
+        .add_stop(0.0, rgba(Color::BLACK, 0.22))
+        .add_stop(1.0, rgba(Color::BLACK, 0.0))
+        .into();
+    frame.fill_rectangle(tl, Size::new(size.width, size.height * 0.35), shade);
+    label(
+        frame,
+        text,
+        center,
+        text_size,
+        crate::ui::fonts::DIAL_ROMAN,
+        INK,
+    );
+}

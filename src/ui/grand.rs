@@ -1,0 +1,695 @@
+//! "Grande Complication" — white-gold case, silver guilloché dial,
+//! Roman chapter ring and four complications:
+//!
+//! * 12 — moon phase; the sky turns pale by day and deep blue by night,
+//!   doubling as the AM/PM indication a world clock needs. Mirrored for
+//!   southern-hemisphere cities, where the moon waxes from the left.
+//! * 9  — perpetual calendar: day of the week, month in a window.
+//! * 3  — perpetual calendar: date, leap-year cycle in a window.
+//! * 6  — flying one-minute tourbillon, which also shows the seconds.
+
+use std::f32::consts::{PI, TAU};
+
+use iced::widget::canvas::{Fill, Frame, Path, Stroke, gradient, path::Arc};
+use iced::{Color, Point, Size};
+
+use super::common::*;
+use super::face::Context;
+use super::fonts;
+use crate::complications::{MONTHS, Tourbillon, WEEKDAYS, moon_disc_angle};
+
+// Dial furniture, in dial radii from the centre.
+const SUB_X: f32 = 0.44;
+const SUB_R: f32 = 0.23;
+const MOON_Y: f32 = -0.43;
+const MOON_R: f32 = 0.24;
+const TOURB_Y: f32 = 0.43;
+const TOURB_R: f32 = 0.23;
+const GUILLOCHE_R: f32 = 0.72;
+
+const SILVER_EDGE: Color = rgb(0xD5, 0xD6, 0xD2);
+const SILVER_MID: Color = rgb(0xF2, 0xF2, 0xEE);
+const SILVER_FLAT: Color = rgb(0xEC, 0xEC, 0xE8);
+const SUB_SILVER: Color = rgb(0xE2, 0xE3, 0xDF);
+const STEEL: Color = rgb(0xC9, 0xCD, 0xD3);
+const STEEL_DARK: Color = rgb(0x6B, 0x70, 0x78);
+const GOLD: Color = rgb(0xDB, 0xB4, 0x5C);
+const GOLD_DARK: Color = rgb(0x9A, 0x74, 0x2A);
+const RUBY: Color = rgb(0xB3, 0x12, 0x35);
+
+/// Weekday hand positions: 270° of arc, leaving the bottom for a window.
+fn weekday_angle(weekday: u8) -> f32 {
+    (-135.0 + 45.0 * weekday as f32).to_radians()
+}
+
+/// Date hand positions 1..=31 over the same 270° arc.
+fn date_angle(day: u8) -> f32 {
+    (-135.0 + 9.0 * (day as f32 - 1.0)).to_radians()
+}
+
+// =================================================================== dial
+
+pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
+    let g = Geom::new(frame.size());
+    let r = g.dial;
+
+    draw_case(frame, &g, WHITE_GOLD);
+
+    // Chapter ring, then the engine-turned centre.
+    radial_disc(frame, g.c, r, SILVER_EDGE, SILVER_MID);
+    inner_shadow(frame, g.c, r, r * 0.008, 0.12);
+    draw_guilloche(frame, &g);
+    draw_railway_track(frame, &g);
+    draw_roman_numerals(frame, &g);
+
+    label(
+        frame,
+        "Fuseau",
+        g.at(0.0, -0.12),
+        r * 0.10,
+        fonts::DIAL_ITALIC,
+        INK,
+    );
+    label(
+        frame,
+        "TOURBILLON",
+        g.at(0.0, 0.12),
+        r * 0.032,
+        fonts::DIAL_ROMAN,
+        rgba(INK, 0.8),
+    );
+
+    let cal = &ctx.calendar;
+    let day_sub = g.at(-SUB_X, 0.0);
+    let date_sub = g.at(SUB_X, 0.0);
+    draw_subdial_base(frame, day_sub, r * SUB_R, r);
+    draw_subdial_base(frame, date_sub, r * SUB_R, r);
+    draw_weekday_scale(frame, day_sub, r * SUB_R);
+    draw_date_scale(frame, date_sub, r * SUB_R);
+    sub_window(frame, day_sub, r * SUB_R, MONTHS[cal.month as usize - 1]);
+    let leap = match cal.leap_cycle {
+        0 => "BISS.".to_string(),
+        n => n.to_string(),
+    };
+    sub_window(frame, date_sub, r * SUB_R, &leap);
+
+    draw_moon_phase(frame, &g, ctx);
+    draw_tourbillon_aperture(frame, &g);
+
+    // Calendar hands only move at midnight, so they live in the cached
+    // layer (beneath the main hands either way).
+    let s = r * SUB_R;
+    let hand = Pomme::sub(s);
+    with_shadow(
+        frame,
+        day_sub,
+        r,
+        0.006,
+        weekday_angle(cal.weekday),
+        BLUED,
+        |f, c, lit| hand.draw(f, c, lit),
+    );
+    with_shadow(
+        frame,
+        date_sub,
+        r,
+        0.006,
+        date_angle(cal.day),
+        BLUED,
+        |f, c, lit| hand.draw(f, c, lit),
+    );
+    draw_cap(frame, day_sub, s * 0.10);
+    draw_cap(frame, date_sub, s * 0.10);
+}
+
+/// Engine-turned centre: a radiating wave pattern, cut so fine that it
+/// reads as a shimmer.
+fn draw_guilloche(frame: &mut Frame, g: &Geom) {
+    let r = g.dial;
+    let outer = r * GUILLOCHE_R;
+    frame.fill(&Path::circle(g.c, outer), rgb(0xE6, 0xE7, 0xE3));
+    const LINES: usize = 220;
+    const SEGMENTS: usize = 28;
+    for i in 0..LINES {
+        let base = i as f32 / LINES as f32 * TAU;
+        let path = Path::new(|b| {
+            for k in 0..=SEGMENTS {
+                let t = k as f32 / SEGMENTS as f32;
+                let rad = outer * (0.04 + 0.96 * t);
+                let wobble = 0.018 * (t * 9.0 * TAU).sin();
+                let p = g.polar(rad, base + wobble);
+                if k == 0 {
+                    b.move_to(p);
+                } else {
+                    b.line_to(p);
+                }
+            }
+        });
+        frame.stroke(
+            &path,
+            Stroke::default()
+                .with_color(rgba(Color::BLACK, 0.075))
+                .with_width(r * 0.0035),
+        );
+    }
+    inner_shadow(frame, g.c, outer, r * 0.006, 0.10);
+    frame.stroke(
+        &Path::circle(g.c, outer),
+        Stroke::default()
+            .with_color(rgba(INK, 0.45))
+            .with_width(r * 0.004),
+    );
+}
+
+fn draw_railway_track(frame: &mut Frame, g: &Geom) {
+    let r = g.dial;
+    let (inner, outer) = (r * 0.915, r * 0.96);
+    let thin = Stroke::default()
+        .with_color(rgba(INK, 0.8))
+        .with_width(r * 0.004);
+    frame.stroke(&Path::circle(g.c, inner), thin);
+    frame.stroke(&Path::circle(g.c, outer), thin);
+    for i in 0..60 {
+        let a = i as f32 / 60.0 * TAU;
+        if i % 5 == 0 {
+            frame.fill(
+                &diamond(g.c, (inner + outer) / 2.0, a, r * 0.05, r * 0.018),
+                INK,
+            );
+        } else {
+            frame.stroke(&Path::line(g.polar(inner, a), g.polar(outer, a)), thin);
+        }
+    }
+}
+
+fn draw_roman_numerals(frame: &mut Frame, g: &Geom) {
+    const NUMERALS: [&str; 12] = [
+        "XII", "I", "II", "III", "IIII", "V", "VI", "VII", "VIII", "IX", "X", "XI",
+    ];
+    let r = g.dial;
+    for (i, n) in NUMERALS.iter().enumerate() {
+        let a = i as f32 / 12.0 * TAU;
+        label(
+            frame,
+            n,
+            g.polar(r * 0.82, a),
+            r * 0.095,
+            fonts::DIAL_ROMAN,
+            INK,
+        );
+    }
+}
+
+/// Recessed subdial with circular "azurage" graining.
+fn draw_subdial_base(frame: &mut Frame, c: Point, s: f32, r: f32) {
+    frame.fill(&Path::circle(c, s), SUB_SILVER);
+    let rings = (s / (r * 0.008)) as usize;
+    for k in 1..rings {
+        frame.stroke(
+            &Path::circle(c, s * k as f32 / rings as f32),
+            Stroke::default()
+                .with_color(rgba(Color::BLACK, 0.06))
+                .with_width(r * 0.0025),
+        );
+    }
+    inner_shadow(frame, c, s, r * 0.005, 0.12);
+    frame.stroke(
+        &Path::circle(c, s),
+        Stroke::default()
+            .with_color(rgba(INK, 0.5))
+            .with_width(r * 0.004),
+    );
+}
+
+fn draw_weekday_scale(frame: &mut Frame, c: Point, s: f32) {
+    for (i, day) in WEEKDAYS.iter().enumerate() {
+        let a = weekday_angle(i as u8);
+        label(
+            frame,
+            day,
+            polar(c, s * 0.62, a),
+            s * 0.20,
+            fonts::DIAL_ROMAN,
+            INK,
+        );
+        frame.fill(&Path::circle(polar(c, s * 0.90, a), s * 0.025), INK);
+    }
+}
+
+fn draw_date_scale(frame: &mut Frame, c: Point, s: f32) {
+    for d in 1..=31u8 {
+        let a = date_angle(d);
+        let major = d == 1 || d % 5 == 0 || d == 31;
+        frame.stroke(
+            &Path::line(
+                polar(c, s * 0.86, a),
+                polar(c, s * if major { 0.97 } else { 0.93 }, a),
+            ),
+            Stroke::default()
+                .with_color(INK)
+                .with_width(s * if major { 0.025 } else { 0.012 }),
+        );
+        if major && d != 30 {
+            label(
+                frame,
+                &d.to_string(),
+                polar(c, s * 0.66, a),
+                s * 0.20,
+                fonts::DIAL_ROMAN,
+                INK,
+            );
+        }
+    }
+}
+
+/// Small window at the bottom of a subdial (month, leap year).
+fn sub_window(frame: &mut Frame, c: Point, s: f32, text: &str) {
+    let size = Size::new(s * 0.56, s * 0.22);
+    let center = Point::new(c.x, c.y + s * 0.67);
+    let tl = Point::new(center.x - size.width / 2.0, center.y - size.height / 2.0);
+    let pad = s * 0.03;
+    frame.fill_rectangle(
+        Point::new(tl.x - pad, tl.y - pad),
+        Size::new(size.width + 2.0 * pad, size.height + 2.0 * pad),
+        rgb(0xA9, 0xAC, 0xB0),
+    );
+    frame.fill_rectangle(tl, size, rgb(0xFC, 0xFC, 0xFA));
+    let shade: Fill = gradient::Linear::new(tl, Point::new(tl.x, tl.y + size.height * 0.4))
+        .add_stop(0.0, rgba(Color::BLACK, 0.22))
+        .add_stop(1.0, rgba(Color::BLACK, 0.0))
+        .into();
+    frame.fill_rectangle(tl, Size::new(size.width, size.height * 0.4), shade);
+    label(frame, text, center, s * 0.17, fonts::DIAL_ROMAN, INK);
+}
+
+// ------------------------------------------------------------- moon phase
+
+/// Classic two-moon disc behind an arched window with two "humps" that
+/// hide the moon as it rises and sets.
+fn draw_moon_phase(frame: &mut Frame, g: &Geom, ctx: &Context) {
+    let r = g.dial;
+    let plaque = g.at(0.0, MOON_Y);
+    let w = r * 0.19; // window radius
+    let m = r * 0.066; // moon radius
+    let rm = w - m - r * 0.012; // moons' distance from the disc axis
+    let hump = m * 1.06;
+    let base = Point::new(plaque.x, plaque.y + r * 0.04);
+
+    // Flat plaque the window is cut into.
+    frame.fill(&Path::circle(plaque, r * MOON_R), SILVER_FLAT);
+    inner_shadow(frame, plaque, r * MOON_R, r * 0.005, 0.10);
+    frame.stroke(
+        &Path::circle(plaque, r * MOON_R),
+        Stroke::default()
+            .with_color(rgba(INK, 0.5))
+            .with_width(r * 0.004),
+    );
+
+    // Sky: daylight or night, the AM/PM cue.
+    let day = ctx.reading.is_day();
+    let (top, bottom) = if day {
+        (rgb(0x5E, 0x9C, 0xD6), rgb(0xBE, 0xDD, 0xF3))
+    } else {
+        (rgb(0x08, 0x10, 0x38), rgb(0x1F, 0x30, 0x70))
+    };
+    let window = Path::new(|b| {
+        b.move_to(Point::new(base.x - w, base.y));
+        b.arc(Arc {
+            center: base,
+            radius: w,
+            start_angle: PI.into(),
+            end_angle: TAU.into(),
+        });
+        b.close();
+    });
+    let sky: Fill = gradient::Linear::new(Point::new(base.x, base.y - w), base)
+        .add_stop(0.0, top)
+        .add_stop(1.0, bottom)
+        .into();
+    frame.fill(&window, sky);
+
+    let mut theta = moon_disc_angle(ctx.moon_age) as f32;
+    if ctx.southern {
+        theta = -theta;
+    }
+
+    // Gold stars painted on the disc, turning with it.
+    let mut seed = 0x9E37_79B9_u32;
+    let mut rand = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed as f32 / u32::MAX as f32
+    };
+    for _ in 0..34 {
+        let (fr, a, size) = (0.22 + 0.72 * rand(), rand() * TAU, 0.35 + rand());
+        // Keep clear of the two moons.
+        let rel = (a + PI / 2.0).rem_euclid(PI);
+        if (rel - PI / 2.0).abs() < 0.55 && fr > 0.45 {
+            continue;
+        }
+        let p = polar(base, fr * w, a + theta);
+        let sz = r * 0.009 * size;
+        if p.y < base.y - sz {
+            frame.fill(
+                &star(p, sz, 0.0),
+                rgba(rgb(0xF3, 0xD9, 0x8C), if day { 0.55 } else { 0.95 }),
+            );
+        }
+    }
+
+    for a in [theta, theta + PI] {
+        let p = polar(base, rm, a);
+        if p.y < base.y + m {
+            draw_moon(frame, p, m);
+        }
+    }
+
+    // The plaque below the baseline and the two humps hide the setting
+    // moons: cover the whole circular segment under the baseline.
+    let pr = r * MOON_R * 0.97;
+    let drop = base.y - plaque.y;
+    let half_chord = (pr * pr - drop * drop).sqrt();
+    let start = drop.atan2(half_chord);
+    frame.fill(
+        &Path::new(|b| {
+            b.move_to(Point::new(plaque.x + half_chord, base.y));
+            b.arc(Arc {
+                center: plaque,
+                radius: pr,
+                start_angle: start.into(),
+                end_angle: (PI - start).into(),
+            });
+            b.close();
+        }),
+        SILVER_FLAT,
+    );
+    for x in [base.x - rm, base.x + rm] {
+        frame.fill(&Path::circle(Point::new(x, base.y), hump), SILVER_FLAT);
+    }
+
+    let outline = Path::new(|b| {
+        b.move_to(Point::new(base.x - w, base.y));
+        b.arc(Arc {
+            center: base,
+            radius: w,
+            start_angle: PI.into(),
+            end_angle: TAU.into(),
+        });
+        b.line_to(Point::new(base.x + rm + hump, base.y));
+        b.arc(Arc {
+            center: Point::new(base.x + rm, base.y),
+            radius: hump,
+            start_angle: TAU.into(),
+            end_angle: PI.into(),
+        });
+        b.line_to(Point::new(base.x - rm + hump, base.y));
+        b.arc(Arc {
+            center: Point::new(base.x - rm, base.y),
+            radius: hump,
+            start_angle: TAU.into(),
+            end_angle: PI.into(),
+        });
+        b.close();
+    });
+    frame.stroke(
+        &outline,
+        Stroke::default()
+            .with_color(rgba(INK, 0.55))
+            .with_width(r * 0.004),
+    );
+
+    label(
+        frame,
+        if ctx.southern {
+            "LUNE · AUSTRAL"
+        } else {
+            "LUNE · BORÉAL"
+        },
+        Point::new(base.x, base.y + r * 0.12),
+        r * 0.032,
+        fonts::DIAL_ROMAN,
+        rgba(INK, 0.75),
+    );
+}
+
+fn draw_moon(frame: &mut Frame, at: Point, m: f32) {
+    radial_disc(frame, at, m, rgb(0xC8, 0x93, 0x34), rgb(0xF8, 0xDE, 0x92));
+    for (dx, dy, s) in [(-0.3, -0.2, 0.18), (0.25, 0.15, 0.13), (0.05, 0.42, 0.10)] {
+        frame.fill(
+            &Path::circle(Point::new(at.x + m * dx, at.y + m * dy), m * s),
+            rgba(rgb(0x9C, 0x6C, 0x1E), 0.35),
+        );
+    }
+}
+
+// ------------------------------------------------------------- tourbillon
+
+/// The static part: bevelled opening, perlage-finished movement plate and
+/// a seconds scale for the cage's pointer.
+fn draw_tourbillon_aperture(frame: &mut Frame, g: &Geom) {
+    let r = g.dial;
+    let t = g.at(0.0, TOURB_Y);
+    let a = r * TOURB_R;
+
+    for i in 0..60 {
+        let ang = i as f32 / 60.0 * TAU;
+        let (len, width) = if i % 15 == 0 {
+            (0.11, 0.022)
+        } else if i % 5 == 0 {
+            (0.08, 0.014)
+        } else {
+            (0.045, 0.008)
+        };
+        frame.stroke(
+            &Path::line(polar(t, a * 1.08, ang), polar(t, a * (1.08 + len), ang)),
+            Stroke::default().with_color(INK).with_width(a * width),
+        );
+    }
+
+    let stops = [WHITE_GOLD.light, WHITE_GOLD.mid, WHITE_GOLD.dark];
+    frame.fill(&Path::circle(t, a * 1.04), metal_fill(t, a, stops, true));
+    frame.fill(&Path::circle(t, a * 0.97), metal_fill(t, a, stops, false));
+    radial_disc(
+        frame,
+        t,
+        a * 0.93,
+        rgb(0x1E, 0x20, 0x25),
+        rgb(0x44, 0x48, 0x50),
+    );
+
+    // Perlage: overlapping circular graining.
+    let step = a * 0.16;
+    let n = (a / step) as i32 + 1;
+    for iy in -n..=n {
+        for ix in -n..=n {
+            let p = Point::new(
+                t.x + ix as f32 * step + if iy % 2 == 0 { 0.0 } else { step / 2.0 },
+                t.y + iy as f32 * step * 0.87,
+            );
+            if p.distance(t) + step * 0.55 < a * 0.92 {
+                frame.stroke(
+                    &Path::circle(p, step * 0.55),
+                    Stroke::default()
+                        .with_color(rgba(Color::WHITE, 0.06))
+                        .with_width(a * 0.012),
+                );
+            }
+        }
+    }
+    inner_shadow(frame, t, a * 0.93, a * 0.03, 0.35);
+}
+
+/// The moving tourbillon: escapement, balance, hairspring and cage.
+fn draw_tourbillon(frame: &mut Frame, t: Point, a: f32, tb: &Tourbillon, blur: &[f32]) {
+    let cage = tb.cage as f32;
+
+    // Escape wheel, opposite the seconds arm.
+    let esc_center = polar(t, a * 0.64, cage + PI);
+    let teeth = crate::complications::ESCAPE_TEETH as usize;
+    let esc_rot = cage + tb.escape as f32;
+    let wheel = Path::new(|b| {
+        for i in 0..teeth {
+            let phi = esc_rot + i as f32 * TAU / teeth as f32;
+            let root = polar(esc_center, a * 0.10, phi);
+            let tip = polar(esc_center, a * 0.145, phi + 0.16);
+            let back = polar(esc_center, a * 0.10, phi + TAU / teeth as f32 * 0.85);
+            if i == 0 {
+                b.move_to(root);
+            } else {
+                b.line_to(root);
+            }
+            b.line_to(tip);
+            b.line_to(back);
+        }
+        b.close();
+    });
+    frame.fill(&wheel, GOLD);
+    frame.stroke(
+        &wheel,
+        Stroke::default()
+            .with_color(GOLD_DARK)
+            .with_width(a * 0.008),
+    );
+    frame.fill(&Path::circle(esc_center, a * 0.035), STEEL);
+    frame.fill(&Path::circle(esc_center, a * 0.016), RUBY);
+
+    // Pallet fork, snapping between its banking pins.
+    let pivot = polar(t, a * 0.40, cage + PI);
+    let dir = cage + tb.pallet as f32;
+    let steel = |w: f32| {
+        Stroke::default()
+            .with_color(STEEL)
+            .with_width(a * w)
+            .with_line_cap(iced::widget::canvas::LineCap::Round)
+    };
+    frame.stroke(
+        &Path::line(pivot, polar(pivot, a * 0.26, dir)),
+        steel(0.035),
+    );
+    let (l, rr) = (
+        polar(pivot, a * 0.14, dir + PI - 0.75),
+        polar(pivot, a * 0.14, dir + PI + 0.75),
+    );
+    frame.stroke(&Path::line(l, rr), steel(0.03));
+    frame.stroke(&Path::line(pivot, l), steel(0.03));
+    frame.stroke(&Path::line(pivot, rr), steel(0.03));
+    for p in [l, rr] {
+        frame.fill(&Path::circle(p, a * 0.022), RUBY);
+    }
+
+    // Balance: motion-blurred by drawing a few sub-frame positions.
+    let n = blur.len().max(1) as f32;
+    for (k, rel) in blur.iter().enumerate() {
+        let beta = cage + rel;
+        let alpha = if k + 1 == blur.len() { 1.0 } else { 0.9 / n };
+        let gold = rgba(GOLD, alpha);
+        frame.stroke(
+            &Path::circle(t, a * 0.48),
+            Stroke::default().with_color(gold).with_width(a * 0.055),
+        );
+        for s in 0..3 {
+            let ang = beta + s as f32 * TAU / 3.0;
+            frame.stroke(
+                &Path::line(polar(t, a * 0.06, ang), polar(t, a * 0.47, ang)),
+                Stroke::default().with_color(gold).with_width(a * 0.035),
+            );
+        }
+        for s in 0..8 {
+            let p = polar(t, a * 0.535, beta + s as f32 * TAU / 8.0 + 0.2);
+            frame.fill(&Path::circle(p, a * 0.026), rgba(GOLD_DARK, alpha));
+        }
+    }
+    frame.stroke(
+        &Path::circle(t, a * 0.505),
+        Stroke::default()
+            .with_color(rgba(Color::WHITE, 0.35))
+            .with_width(a * 0.012),
+    );
+
+    // Hairspring: inner end turns with the balance, outer end is pinned to
+    // the cage, so the coils breathe as it swings.
+    const TURNS: f32 = 9.0;
+    const POINTS: usize = 260;
+    let bal = tb.balance as f32;
+    let spring = Path::new(|b| {
+        for i in 0..=POINTS {
+            let s = i as f32 / POINTS as f32;
+            let rad = a * (0.07 + 0.30 * s);
+            let ang = cage + 0.6 + s * TURNS * TAU + (1.0 - s) * bal;
+            let p = polar(t, rad, ang);
+            if i == 0 {
+                b.move_to(p);
+            } else {
+                b.line_to(p);
+            }
+        }
+    });
+    frame.stroke(
+        &spring,
+        Stroke::default()
+            .with_color(rgb(0x3D, 0x55, 0xB0))
+            .with_width(a * 0.009),
+    );
+
+    // Cage: ring and three lyre arms over the balance.
+    frame.stroke(
+        &Path::circle(t, a * 0.86),
+        Stroke::default().with_color(STEEL).with_width(a * 0.06),
+    );
+    frame.stroke(
+        &Path::circle(t, a * 0.84),
+        Stroke::default()
+            .with_color(rgba(Color::WHITE, 0.6))
+            .with_width(a * 0.012),
+    );
+    // Each arm is an open lyre: two slender polished bars bowing apart.
+    for k in 0..3 {
+        let ang = cage + k as f32 * TAU / 3.0;
+        for side in [-1.0f32, 1.0] {
+            let bar = Path::new(|b| {
+                b.move_to(polar(t, a * 0.12, ang + side * 0.35));
+                b.quadratic_curve_to(
+                    polar(t, a * 0.45, ang + side * 0.42),
+                    polar(t, a * 0.86, ang + side * 0.07),
+                );
+            });
+            frame.stroke(
+                &bar,
+                Stroke::default()
+                    .with_color(STEEL_DARK)
+                    .with_width(a * 0.045)
+                    .with_line_cap(iced::widget::canvas::LineCap::Round),
+            );
+            frame.stroke(
+                &bar,
+                Stroke::default()
+                    .with_color(STEEL)
+                    .with_width(a * 0.028)
+                    .with_line_cap(iced::widget::canvas::LineCap::Round),
+            );
+        }
+    }
+    // Seconds pointer on the cage.
+    frame.stroke(
+        &Path::line(polar(t, a * 0.86, cage), polar(t, a * 1.06, cage)),
+        Stroke::default()
+            .with_color(BLUED)
+            .with_width(a * 0.035)
+            .with_line_cap(iced::widget::canvas::LineCap::Round),
+    );
+    // Hub with the balance jewel in a gold chaton.
+    frame.fill(&Path::circle(t, a * 0.13), STEEL);
+    frame.fill(&Path::circle(t, a * 0.075), GOLD);
+    frame.fill(&Path::circle(t, a * 0.045), RUBY);
+    frame.fill(
+        &Path::circle(Point::new(t.x - a * 0.015, t.y - a * 0.015), a * 0.012),
+        rgba(Color::WHITE, 0.7),
+    );
+}
+
+// ================================================================= moving
+
+pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
+    let g = Geom::new(frame.size());
+    let r = g.dial;
+
+    draw_tourbillon(
+        frame,
+        g.at(0.0, TOURB_Y),
+        r * TOURB_R,
+        &ctx.tourbillon,
+        &ctx.balance_blur,
+    );
+
+    let a = &ctx.angles;
+    let (hour, minute) = (Pomme::hour(r), Pomme::minute(r, 0.90));
+    with_shadow(frame, g.c, r, 0.010, a.hour as f32, BLUED, |f, c, lit| {
+        hour.draw(f, c, lit)
+    });
+    with_shadow(frame, g.c, r, 0.016, a.minute as f32, BLUED, |f, c, lit| {
+        minute.draw(f, c, lit)
+    });
+    draw_cap(frame, g.c, r * 0.036);
+    draw_glare(frame, &g);
+}

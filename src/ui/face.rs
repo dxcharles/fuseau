@@ -1,0 +1,151 @@
+//! Watch faces: selection, and the canvas program that draws them.
+//!
+//! Each face draws two layers: a static dial (cached, redrawn only when what
+//! it shows changes: date, day/night, moon position) and the moving parts
+//! (hands, tourbillon), redrawn every frame.
+
+use iced::mouse;
+use iced::widget::canvas::{self, Frame, Geometry};
+use iced::{Rectangle, Renderer, Theme};
+
+use crate::complications::{Calendar, Tourbillon};
+use crate::movement::HandAngles;
+use crate::time::Reading;
+
+use super::{aviateur, email, grand, nuit, opaline, quantieme};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FaceKind {
+    /// White enamel, italic numerals, date, day/night.
+    Email,
+    /// Perpetual calendar, moon phase and one-minute tourbillon.
+    Grande,
+    /// Yellow gold dress watch: applied batons, dauphine hands, small seconds.
+    Opaline,
+    /// Outsize date, off-centre time dial, power reserve.
+    Quantieme,
+    /// Aventurine night-sky dial, white gold.
+    Nuit,
+    /// Large pilot's watch: black dial, luminous numerals, eight-day reserve.
+    Aviateur,
+}
+
+impl FaceKind {
+    pub const ALL: [FaceKind; 6] = [
+        FaceKind::Email,
+        FaceKind::Opaline,
+        FaceKind::Quantieme,
+        FaceKind::Nuit,
+        FaceKind::Aviateur,
+        FaceKind::Grande,
+    ];
+
+    /// Stable id stored in settings.
+    pub fn id(self) -> &'static str {
+        match self {
+            FaceKind::Email => "email",
+            FaceKind::Grande => "grande",
+            FaceKind::Opaline => "opaline",
+            FaceKind::Quantieme => "quantieme",
+            FaceKind::Nuit => "nuit",
+            FaceKind::Aviateur => "aviateur",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|f| f.id() == id)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            FaceKind::Email => "Émail",
+            FaceKind::Grande => "Grande Complication",
+            FaceKind::Opaline => "Opaline",
+            FaceKind::Quantieme => "Quantième",
+            FaceKind::Nuit => "Nuit",
+            FaceKind::Aviateur => "Aviateur",
+        }
+    }
+
+    /// Changes whenever this face's static dial must be redrawn.
+    pub fn dial_key(self, ctx: &Context) -> u64 {
+        let base = (ctx.reading.day_of_month() as u64) << 1 | ctx.reading.is_day() as u64;
+        match self {
+            FaceKind::Email
+            | FaceKind::Opaline
+            | FaceKind::Quantieme
+            | FaceKind::Nuit
+            | FaceKind::Aviateur => base,
+            // The moon disc turns ~0.25° an hour: redraw hourly.
+            FaceKind::Grande => {
+                base | (ctx.calendar.month as u64) << 8
+                    | (ctx.calendar.weekday as u64) << 12
+                    | ((ctx.moon_age * 24.0) as u64) << 16
+                    | (ctx.southern as u64) << 32
+            }
+        }
+    }
+}
+
+/// Shown in the face dropdowns.
+impl std::fmt::Display for FaceKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// Everything a face can show at one instant.
+pub struct Context<'a> {
+    pub reading: &'a Reading,
+    pub angles: HandAngles,
+    pub calendar: Calendar,
+    /// Days since new moon.
+    pub moon_age: f64,
+    /// Southern-hemisphere city: the moon's lit side is mirrored.
+    pub southern: bool,
+    pub tourbillon: Tourbillon,
+    /// Balance angles (relative to the cage) at a few instants across the
+    /// last frame, oldest first, for motion blur. The last is "now".
+    pub balance_blur: [f32; 4],
+}
+
+/// Canvas program for one watch.
+pub struct WatchFace<'a> {
+    pub kind: FaceKind,
+    pub dial: &'a canvas::Cache,
+    pub ctx: Context<'a>,
+}
+
+impl<Message> canvas::Program<Message> for WatchFace<'_> {
+    type State = ();
+
+    fn draw(
+        &self,
+        _state: &(),
+        renderer: &Renderer,
+        _theme: &Theme,
+        bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> Vec<Geometry> {
+        let dial = self
+            .dial
+            .draw(renderer, bounds.size(), |f| match self.kind {
+                FaceKind::Email => email::draw_dial(f, &self.ctx),
+                FaceKind::Grande => grand::draw_dial(f, &self.ctx),
+                FaceKind::Opaline => opaline::draw_dial(f, &self.ctx),
+                FaceKind::Quantieme => quantieme::draw_dial(f, &self.ctx),
+                FaceKind::Nuit => nuit::draw_dial(f, &self.ctx),
+                FaceKind::Aviateur => aviateur::draw_dial(f, &self.ctx),
+            });
+        let mut moving = Frame::new(renderer, bounds.size());
+        match self.kind {
+            FaceKind::Email => email::draw_moving(&mut moving, &self.ctx),
+            FaceKind::Grande => grand::draw_moving(&mut moving, &self.ctx),
+            FaceKind::Opaline => opaline::draw_moving(&mut moving, &self.ctx),
+            FaceKind::Quantieme => quantieme::draw_moving(&mut moving, &self.ctx),
+            FaceKind::Nuit => nuit::draw_moving(&mut moving, &self.ctx),
+            FaceKind::Aviateur => aviateur::draw_moving(&mut moving, &self.ctx),
+        }
+        vec![dial, moving.into_geometry()]
+    }
+}

@@ -1,0 +1,141 @@
+//! "Opaline" — a plain dress watch: yellow-gold case, silvered opaline dial,
+//! applied faceted gold batons, dauphine hands and small seconds at 6.
+//! The day/night aperture sits under 12.
+
+use std::f32::consts::TAU;
+
+use iced::Color;
+use iced::widget::canvas::{Frame, Path, Stroke};
+
+use super::common::*;
+use super::face::Context;
+use super::fonts;
+
+const OPALINE_CENTER: Color = rgb(0xF6, 0xF2, 0xE9);
+const OPALINE_EDGE: Color = rgb(0xDF, 0xD9, 0xCB);
+const SUB_BASE: Color = rgb(0xEA, 0xE5, 0xD8);
+const PRINT: Color = rgb(0x3A, 0x33, 0x2A);
+
+const SECONDS_Y: f32 = 0.46;
+const SECONDS_R: f32 = 0.21;
+
+pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
+    let g = Geom::new(frame.size());
+    let r = g.dial;
+
+    draw_case(frame, &g, YELLOW_GOLD);
+    radial_disc(frame, g.c, r, OPALINE_EDGE, OPALINE_CENTER);
+    inner_shadow(frame, g.c, r, r * 0.008, 0.10);
+
+    // Printed minute track: fine ticks between two rings.
+    let (inner, outer) = (r * 0.925, r * 0.965);
+    let thin = Stroke::default()
+        .with_color(rgba(PRINT, 0.75))
+        .with_width(r * 0.0035);
+    frame.stroke(&Path::circle(g.c, inner), thin);
+    for i in 0..60 {
+        let a = i as f32 / 60.0 * TAU;
+        if i % 5 != 0 {
+            frame.stroke(&Path::line(g.polar(inner, a), g.polar(outer, a)), thin);
+        }
+    }
+
+    // Applied batons, doubled at 12; the 6 gives way to the subdial.
+    for h in 0..12 {
+        let a = h as f32 / 12.0 * TAU;
+        let (len, w) = if h % 3 == 0 {
+            (r * 0.17, r * 0.040)
+        } else {
+            (r * 0.13, r * 0.032)
+        };
+        match h {
+            0 => {
+                for side in [-1.0, 1.0] {
+                    let da = side * 0.034;
+                    applied_baton(frame, g.c, r * 0.81, a + da, len, w * 0.85, YELLOW_GOLD);
+                }
+            }
+            6 => {}
+            _ => applied_baton(frame, g.c, r * 0.83, a, len, w, YELLOW_GOLD),
+        }
+    }
+
+    label(
+        frame,
+        "Fuseau",
+        g.at(0.0, -0.36),
+        r * 0.12,
+        fonts::DIAL_ITALIC,
+        PRINT,
+    );
+    label(
+        frame,
+        "OPALINE",
+        g.at(0.0, -0.26),
+        r * 0.040,
+        fonts::DIAL_ROMAN,
+        rgba(PRINT, 0.75),
+    );
+    day_night_aperture(
+        frame,
+        g.at(0.0, -0.56),
+        r * 0.065,
+        ctx.reading.is_day(),
+        YELLOW_GOLD.mid,
+    );
+
+    let sc = g.at(0.0, SECONDS_Y);
+    let s = r * SECONDS_R;
+    sunk_subdial(frame, sc, s, r, SUB_BASE, rgba(PRINT, 0.5));
+    seconds_scale(frame, sc, s, PRINT);
+}
+
+pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
+    let g = Geom::new(frame.size());
+    let r = g.dial;
+    let a = &ctx.angles;
+
+    let s = r * SECONDS_R;
+    let sc = g.at(0.0, SECONDS_Y);
+    with_shadow(
+        frame,
+        sc,
+        r,
+        0.006,
+        a.second as f32,
+        YELLOW_GOLD.dark,
+        |f, c, _| draw_sub_seconds(f, s, c),
+    );
+    draw_metal_cap(frame, sc, s * 0.09, YELLOW_GOLD);
+
+    let hour = Dauphine {
+        length: r * 0.58,
+        width: r * 0.062,
+        tail: r * 0.08,
+    };
+    let minute = Dauphine {
+        length: r * 0.90,
+        width: r * 0.052,
+        tail: r * 0.10,
+    };
+    metal_hand(
+        frame,
+        g.c,
+        r,
+        0.012,
+        a.hour as f32,
+        YELLOW_GOLD,
+        |f, c, lit| hour.draw(f, c, lit),
+    );
+    metal_hand(
+        frame,
+        g.c,
+        r,
+        0.018,
+        a.minute as f32,
+        YELLOW_GOLD,
+        |f, c, lit| minute.draw(f, c, lit),
+    );
+    draw_metal_cap(frame, g.c, r * 0.030, YELLOW_GOLD);
+    draw_glare(frame, &g);
+}

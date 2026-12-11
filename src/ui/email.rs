@@ -1,0 +1,131 @@
+//! "Émail" — a white grand-feu enamel dial in the classical
+//! tradition: flowing italic numerals, a star minute track, blued-steel pomme
+//! hands, a date window at 3 and a rose-gold case.
+
+use std::f32::consts::TAU;
+
+use iced::widget::canvas::{Fill, Frame, gradient};
+use iced::{Color, Point, Size};
+
+use super::common::*;
+use super::face::Context;
+use super::fonts;
+
+const ENAMEL_CENTER: Color = rgb(0xFB, 0xF9, 0xF3);
+const ENAMEL_EDGE: Color = rgb(0xEC, 0xE7, 0xDB);
+
+pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
+    let g = Geom::new(frame.size());
+    let r = g.dial;
+
+    draw_case(frame, &g, ROSE_GOLD);
+    radial_disc(frame, g.c, r, ENAMEL_EDGE, ENAMEL_CENTER);
+    inner_shadow(frame, g.c, r, r * 0.008, 0.10);
+
+    draw_minute_track(frame, &g);
+    for n in 1..=12 {
+        let a = n as f32 / 12.0 * TAU;
+        // Wide numerals sit slightly further in so they clear the track.
+        let radius = if n >= 10 { r * 0.735 } else { r * 0.755 };
+        label(
+            frame,
+            &n.to_string(),
+            g.polar(radius, a),
+            r * 0.19,
+            fonts::DIAL_ITALIC,
+            INK,
+        );
+    }
+
+    label(
+        frame,
+        "Fuseau",
+        g.at(0.0, -0.40),
+        r * 0.15,
+        fonts::DIAL_ITALIC,
+        INK,
+    );
+    label(
+        frame,
+        "ÉMAIL GRAND FEU",
+        g.at(0.0, -0.28),
+        r * 0.048,
+        fonts::DIAL_ROMAN,
+        rgba(INK, 0.75),
+    );
+
+    draw_date_window(frame, &g, ctx.reading.day_of_month());
+    draw_day_night(frame, &g, ctx.reading.is_day());
+}
+
+fn draw_minute_track(frame: &mut Frame, g: &Geom) {
+    let r = g.dial;
+    let track = r * 0.915;
+    for i in 0..60 {
+        let a = i as f32 / 60.0 * TAU;
+        if i % 15 == 0 {
+            frame.fill(&diamond(g.c, track, a, r * 0.050, r * 0.024), INK);
+        } else if i % 5 == 0 {
+            frame.fill(&star(g.polar(track, a), r * 0.020, a), INK);
+        } else {
+            frame.fill(&star(g.polar(track, a), r * 0.012, a), rgba(INK, 0.85));
+        }
+    }
+}
+
+fn draw_date_window(frame: &mut Frame, g: &Geom, day: i8) {
+    let r = g.dial;
+    let size = Size::new(r * 0.17, r * 0.13);
+    let center = g.polar(r * 0.50, TAU / 4.0);
+    let top_left = Point::new(center.x - size.width / 2.0, center.y - size.height / 2.0);
+
+    let pad = r * 0.012;
+    frame.fill_rectangle(
+        Point::new(top_left.x - pad, top_left.y - pad),
+        Size::new(size.width + 2.0 * pad, size.height + 2.0 * pad),
+        rgb(0xB8, 0xB0, 0xA2),
+    );
+    frame.fill_rectangle(top_left, size, rgb(0xFE, 0xFE, 0xFC));
+    let shade: Fill = gradient::Linear::new(
+        top_left,
+        Point::new(top_left.x, top_left.y + size.height * 0.35),
+    )
+    .add_stop(0.0, rgba(Color::BLACK, 0.22))
+    .add_stop(1.0, rgba(Color::BLACK, 0.0))
+    .into();
+    frame.fill_rectangle(top_left, Size::new(size.width, size.height * 0.35), shade);
+
+    label(
+        frame,
+        &day.to_string(),
+        center,
+        r * 0.11,
+        fonts::DIAL_ROMAN,
+        INK,
+    );
+}
+
+/// Small aperture above 6 o'clock: sun by day, moon and stars by night.
+fn draw_day_night(frame: &mut Frame, g: &Geom, is_day: bool) {
+    let r = g.dial;
+    day_night_aperture(frame, g.at(0.0, 0.40), r * 0.075, is_day, ROSE_GOLD.mid);
+}
+
+pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
+    let g = Geom::new(frame.size());
+    let r = g.dial;
+    let a = &ctx.angles;
+    let (hour, minute) = (Pomme::hour(r), Pomme::minute(r, 0.86));
+
+    with_shadow(frame, g.c, r, 0.010, a.hour as f32, BLUED, |f, c, lit| {
+        hour.draw(f, c, lit)
+    });
+    with_shadow(frame, g.c, r, 0.016, a.minute as f32, BLUED, |f, c, lit| {
+        minute.draw(f, c, lit)
+    });
+    with_shadow(frame, g.c, r, 0.024, a.second as f32, BLUED, |f, c, _| {
+        draw_seconds_hand(f, r, c)
+    });
+    draw_cap(frame, g.c, r * 0.036);
+    draw_glare(frame, &g);
+}
