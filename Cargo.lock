@@ -925,6 +925,7 @@ dependencies = [
  "ron",
  "serde",
  "tiny-skia",
+ "wgpu",
  "winresource",
 ]
 

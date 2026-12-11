@@ -12,6 +12,8 @@ iced = { version = "0.14", features = ["canvas"] }
 jiff = { version = "1", features = ["tzdb-bundle-always"] }
 ron = "0.12.3"
 serde = { version = "1.0.230", features = ["derive"] }
+# Same wgpu as iced's renderer; used only to probe for a real GPU at startup.
+wgpu = { version = "27", default-features = false }
 
 [profile.release]
 lto = "thin"

@@ -12,6 +12,7 @@ mod ui;
 use app::App;
 
 fn main() -> iced::Result {
+    choose_renderer();
     let mut app = iced::application(App::new, App::update, App::view)
         .title(App::title)
         .theme(App::theme)
@@ -34,4 +35,33 @@ fn window_icon() -> Option<iced::window::Icon> {
     const SIZE: u32 = 64;
     let rgba = include_bytes!("../assets/icon/fuseau-64.rgba");
     iced::window::icon::from_rgba(rgba.to_vec(), SIZE, SIZE).ok()
+}
+
+/// Draws on the CPU (iced's tiny-skia renderer) when there is no real GPU.
+///
+/// iced already falls back to tiny-skia when wgpu can't start at all, but on a
+/// headless server or VM wgpu *does* start: it picks a software emulation of a
+/// GPU (Mesa llvmpipe, lavapipe, SwiftShader, Microsoft Basic Render Driver).
+/// That path renders slowly and unreliably, while tiny-skia is built for the
+/// CPU. So pick tiny-skia whenever every adapter wgpu can see is a CPU one.
+///
+/// `ICED_BACKEND` overrides the check: `wgpu` forces the GPU renderer,
+/// `tiny-skia` the CPU one.
+fn choose_renderer() {
+    if std::env::var_os("ICED_BACKEND").is_some() {
+        return;
+    }
+    let backends = wgpu::Backends::from_env().unwrap_or(wgpu::Backends::all());
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+        backends,
+        ..Default::default()
+    });
+    let has_gpu = instance
+        .enumerate_adapters(backends)
+        .iter()
+        .any(|adapter| adapter.get_info().device_type != wgpu::DeviceType::Cpu);
+    if !has_gpu {
+        // SAFETY: called first thing in `main`, before any other thread exists.
+        unsafe { std::env::set_var("ICED_BACKEND", "tiny-skia") };
+    }
 }
