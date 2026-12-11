@@ -2,6 +2,7 @@ use std::time::{Duration, Instant};
 
 use iced::event::{self, Event};
 use iced::keyboard::{self, Key, key::Named};
+use iced::mouse;
 use iced::widget::{
     button, canvas, column, container, hover, mouse_area, opaque, overlay, pick_list, row,
     scrollable, space, stack, text, text_input,
@@ -85,6 +86,13 @@ struct Search {
     selected: usize,
 }
 
+/// A watch being dragged to a new place in the grid.
+struct Drag {
+    id: u64,
+    /// Order before the drag, restored if it is cancelled.
+    original: Vec<u64>,
+}
+
 struct Toast {
     message: String,
     /// Position and config of a removed watch, for Undo.
@@ -105,6 +113,7 @@ pub struct App {
     watches: Vec<Watch>,
     search: Option<Search>,
     toast: Option<Toast>,
+    drag: Option<Drag>,
     /// Built from the theme setting; kept so it isn't rebuilt every frame.
     theme: Theme,
 }
@@ -120,6 +129,12 @@ pub enum Message {
     Pick(usize),
     Remove(u64),
     Move(u64, i32),
+    /// Pointer pressed on a watch: pick it up.
+    DragStart(u64),
+    /// Pointer entered a watch while dragging (None: the home watch).
+    DragOver(Option<u64>),
+    /// Left button released anywhere.
+    DragEnd,
     ResetHome,
     SetGlobalFace(FaceKind),
     SetTheme(ThemeKind),
@@ -150,6 +165,7 @@ impl App {
             watches: Vec::new(),
             search: None,
             toast: None,
+            drag: None,
             theme,
         };
         app.rebuild();
@@ -220,6 +236,14 @@ impl App {
             .collect();
     }
 
+    /// Puts the watches in the order of `ids`, without rebuilding them
+    /// (their cached dials stay valid).
+    fn reorder(&mut self, ids: &[u64]) {
+        let rank = |id: u64| ids.iter().position(|&i| i == id).unwrap_or(usize::MAX);
+        self.settings.watches.sort_by_key(|w| rank(w.id));
+        self.watches.sort_by_key(|w| w.id.map_or(usize::MAX, rank));
+    }
+
     fn persist(&mut self) {
         if let Err(e) = self.settings.save() {
             self.toast = Some(Toast {
@@ -283,7 +307,36 @@ impl App {
                 });
                 return iced::widget::operation::focus(search_input_id());
             }
-            Message::CloseSearch => self.search = None,
+            Message::CloseSearch => {
+                // Esc cancels a drag first, then closes the search.
+                if let Some(drag) = self.drag.take() {
+                    self.reorder(&drag.original);
+                } else {
+                    self.search = None;
+                }
+            }
+            Message::DragStart(id) => {
+                self.drag = Some(Drag {
+                    id,
+                    original: self.settings.watches.iter().map(|w| w.id).collect(),
+                });
+            }
+            Message::DragOver(target) => {
+                if let Some(drag) = &self.drag {
+                    let order: Vec<u64> = self.settings.watches.iter().map(|w| w.id).collect();
+                    if let Some(order) = drag_order(&order, drag.id, target) {
+                        self.reorder(&order);
+                    }
+                }
+            }
+            Message::DragEnd => {
+                if let Some(drag) = self.drag.take() {
+                    let now: Vec<u64> = self.settings.watches.iter().map(|w| w.id).collect();
+                    if now != drag.original {
+                        self.persist();
+                    }
+                }
+            }
             Message::Query(q) => {
                 if let Some(s) = &mut self.search {
                     s.results = geo::db().search(&q, SEARCH_RESULTS);
@@ -470,11 +523,11 @@ impl App {
 
         let cards =
             std::iter::once(self.card(&self.home)).chain(self.watches.iter().map(|w| self.card(w)));
-        let grid = row(cards).spacing(36).wrap();
+        let grid = row(cards).spacing(20).wrap();
 
         let main = container(column![
             header,
-            scrollable(container(grid).padding([12, 36]).center_x(Fill)).height(Fill),
+            scrollable(container(grid).padding([4, 28]).center_x(Fill)).height(Fill),
         ])
         .width(Fill)
         .height(Fill)
@@ -550,8 +603,42 @@ impl App {
                 r.spacing(4).into()
             }
         };
+        let dragging = self.drag.as_ref().map(|d| d.id);
+        let lifted = dragging.is_some() && dragging == w.id;
+        // The watch being carried is outlined where it will land.
+        let base = container(base).padding(8).style(move |_| container::Style {
+            background: lifted.then(|| {
+                Color {
+                    a: 0.10,
+                    ..p.accent
+                }
+                .into()
+            }),
+            border: Border {
+                radius: 18.0.into(),
+                width: if lifted { 1.5 } else { 0.0 },
+                color: Color { a: 0.7, ..p.accent },
+            },
+            ..Default::default()
+        });
+
+        // Press to pick a watch up; entering another while carrying moves it
+        // there. The home watch stays first and can't be picked up.
+        let mut area = mouse_area(base).on_enter(Message::DragOver(w.id));
+        area = match (w.id, dragging) {
+            (_, Some(_)) => area.interaction(mouse::Interaction::Grabbing),
+            (Some(id), None) => area
+                .on_press(Message::DragStart(id))
+                .interaction(mouse::Interaction::Grab),
+            (None, None) => area,
+        };
+
+        // Hide the controls while dragging so they don't flicker across.
+        if dragging.is_some() {
+            return area.into();
+        }
         hover(
-            base,
+            area,
             container(controls).width(Fill).align_x(Right).align_y(Top),
         )
     }
@@ -728,6 +815,24 @@ impl App {
     }
 }
 
+/// The watch order after carrying `id` onto `target` (None: the pinned home
+/// watch, i.e. the front). The carried watch takes the target's place and
+/// the ones in between shift over. None if nothing changes.
+fn drag_order(order: &[u64], id: u64, target: Option<u64>) -> Option<Vec<u64>> {
+    let from = order.iter().position(|&w| w == id)?;
+    let to = match target {
+        None => 0,
+        Some(t) => order.iter().position(|&w| w == t)?,
+    };
+    if from == to {
+        return None;
+    }
+    let mut order = order.to_vec();
+    let carried = order.remove(from);
+    order.insert(to, carried);
+    Some(order)
+}
+
 fn day_word(delta: i32) -> &'static str {
     match delta {
         0 => "Today",
@@ -740,6 +845,9 @@ fn day_word(delta: i32) -> &'static str {
 /// Keyboard shortcuts. Uses the raw event stream because a focused text
 /// input captures Escape and Enter.
 fn on_event(event: Event, _status: event::Status, _window: window::Id) -> Option<Message> {
+    if let Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) = event {
+        return Some(Message::DragEnd);
+    }
     let Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event else {
         return None;
     };
@@ -903,4 +1011,35 @@ where
             .into(),
             shadow: iced::Shadow::default(),
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::drag_order;
+
+    #[test]
+    fn dragging_forward_and_back() {
+        let order = [1, 2, 3, 4];
+        assert_eq!(drag_order(&order, 1, Some(3)), Some(vec![2, 3, 1, 4]));
+        assert_eq!(drag_order(&order, 4, Some(2)), Some(vec![1, 4, 2, 3]));
+        // Onto the home watch: to the front.
+        assert_eq!(drag_order(&order, 3, None), Some(vec![3, 1, 2, 4]));
+    }
+
+    #[test]
+    fn no_change_cases() {
+        let order = [1, 2, 3];
+        assert_eq!(drag_order(&order, 2, Some(2)), None);
+        assert_eq!(drag_order(&order, 1, None), None);
+        assert_eq!(drag_order(&order, 9, Some(1)), None); // removed meanwhile
+        assert_eq!(drag_order(&order, 1, Some(9)), None);
+    }
+
+    /// Hovering back over the slot it came from undoes the move.
+    #[test]
+    fn hovering_back_restores() {
+        let start = [1, 2, 3, 4];
+        let over = drag_order(&start, 2, Some(4)).unwrap(); // [1, 3, 4, 2]
+        assert_eq!(drag_order(&over, 2, Some(3)), Some(start.to_vec()));
+    }
 }
