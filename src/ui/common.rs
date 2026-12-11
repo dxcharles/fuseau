@@ -77,7 +77,7 @@ pub struct Geom {
 impl Geom {
     pub fn new(size: Size) -> Self {
         let side = size.width.min(size.height);
-        let case = side / 2.0 * 0.88; // leave room for the crown and shadow
+        let case = side / 2.0 * 0.93; // leave room for the shadow
         Self {
             c: Point::new(size.width / 2.0, size.height / 2.0),
             case,
@@ -148,36 +148,18 @@ pub fn inner_shadow(frame: &mut Frame, center: Point, radius: f32, depth: f32, a
 
 // ------------------------------------------------------------------- case
 
-/// Winding crown shape.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Crown {
-    /// Small cylindrical crown with straight flutes.
-    Fluted,
-    /// Large tapering pilot's crown, easy to grip in gloves.
-    Onion,
-}
-
-/// Drop shadow, fluted crown and case up to the dial opening.
+/// Drop shadow and a plain polished case up to the dial opening: one band
+/// lit from the top left, with a thin chamfer where it meets the dial.
 pub fn draw_case(frame: &mut Frame, g: &Geom, metal: Metal) {
-    draw_case_with(frame, g, metal, Crown::Fluted);
-}
-
-/// Drop shadow, crown and case up to the dial opening.
-pub fn draw_case_with(frame: &mut Frame, g: &Geom, metal: Metal, crown: Crown) {
     for i in 0..10 {
         let t = i as f32 / 10.0;
         frame.fill(
             &Path::circle(
-                Point::new(g.c.x + g.case * 0.015, g.c.y + g.case * 0.035),
-                g.case * (1.0 + 0.06 * t),
+                Point::new(g.c.x + g.case * 0.012, g.c.y + g.case * 0.030),
+                g.case * (1.0 + 0.04 * t),
             ),
             rgba(Color::BLACK, 0.06 * (1.0 - t)),
         );
-    }
-
-    match crown {
-        Crown::Fluted => draw_crown(frame, g, metal),
-        Crown::Onion => draw_onion_crown(frame, g, metal),
     }
 
     let stops = [metal.light, metal.mid, metal.dark];
@@ -185,96 +167,24 @@ pub fn draw_case_with(frame: &mut Frame, g: &Geom, metal: Metal, crown: Crown) {
         &Path::circle(g.c, g.case),
         metal_fill(g.c, g.case, stops, false),
     );
-    frame.fill(
-        &Path::circle(g.c, g.case * 0.955),
-        metal_fill(g.c, g.case, stops, true),
+    // A fine edge so the silhouette stays crisp on light and dark windows.
+    frame.stroke(
+        &Path::circle(g.c, g.case - g.case * 0.003),
+        Stroke::default()
+            .with_color(rgba(metal.dark, 0.55))
+            .with_width(g.case * 0.006),
     );
+    // Chamfer: a narrow band lit the other way, as if it slopes inwards.
     frame.fill(
-        &Path::circle(g.c, g.case * 0.935),
-        metal_fill(g.c, g.case, [metal.light, metal.mid, metal.bezel], false),
+        &Path::circle(g.c, g.dial * 1.035),
+        metal_fill(g.c, g.dial * 1.035, stops, true),
     );
     frame.stroke(
-        &Path::circle(g.c, g.dial * 1.005),
+        &Path::circle(g.c, g.dial * 1.003),
         Stroke::default()
-            .with_color(rgba(metal.dark, 0.9))
-            .with_width(g.dial * 0.012),
+            .with_color(rgba(metal.dark, 0.8))
+            .with_width(g.dial * 0.007),
     );
-}
-
-fn draw_crown(frame: &mut Frame, g: &Geom, metal: Metal) {
-    let w = g.case * 0.10;
-    let h = g.case * 0.24;
-    let x = g.c.x + g.case * 0.97;
-    let top = Point::new(x, g.c.y - h / 2.0);
-    let fill: Fill = gradient::Linear::new(top, Point::new(x, g.c.y + h / 2.0))
-        .add_stop(0.0, metal.light)
-        .add_stop(0.45, metal.mid)
-        .add_stop(1.0, metal.dark)
-        .into();
-    frame.fill_rectangle(
-        Point::new(g.c.x + g.case * 0.92, g.c.y - h * 0.18),
-        Size::new(w * 0.6, h * 0.36),
-        fill,
-    );
-    let crown = Path::new(|b| {
-        b.rounded_rectangle(top, Size::new(w, h), (w * 0.35).into());
-    });
-    frame.fill(&crown, fill);
-    let ridges = 9;
-    for i in 1..ridges {
-        let y = top.y + h * i as f32 / ridges as f32;
-        frame.stroke(
-            &Path::line(Point::new(x + w * 0.15, y), Point::new(x + w * 0.95, y)),
-            Stroke::default()
-                .with_color(rgba(metal.dark, 0.55))
-                .with_width(g.case * 0.006),
-        );
-    }
-}
-
-/// Seen from above: a dome tapering away from the case, its flutes
-/// following the outline.
-fn draw_onion_crown(frame: &mut Frame, g: &Geom, metal: Metal) {
-    let h = g.case * 0.36;
-    let w = g.case * 0.17;
-    let x0 = g.c.x + g.case * 0.955;
-    let top = Point::new(x0, g.c.y - h / 2.0);
-    let fill: Fill = gradient::Linear::new(top, Point::new(x0, g.c.y + h / 2.0))
-        .add_stop(0.0, metal.light)
-        .add_stop(0.45, metal.mid)
-        .add_stop(1.0, metal.dark)
-        .into();
-    frame.fill_rectangle(
-        Point::new(g.c.x + g.case * 0.90, g.c.y - h * 0.16),
-        Size::new(g.case * 0.07, h * 0.32),
-        fill,
-    );
-    // Half-height `k` of the outline (1 = full crown).
-    let outline = |k: f32| {
-        let hh = h / 2.0 * k;
-        Path::new(|b| {
-            b.move_to(Point::new(x0, g.c.y - hh));
-            b.bezier_curve_to(
-                Point::new(x0 + w * 0.75, g.c.y - hh * 1.05),
-                Point::new(x0 + w, g.c.y - hh * 0.45),
-                Point::new(x0 + w, g.c.y),
-            );
-            b.bezier_curve_to(
-                Point::new(x0 + w, g.c.y + hh * 0.45),
-                Point::new(x0 + w * 0.75, g.c.y + hh * 1.05),
-                Point::new(x0, g.c.y + hh),
-            );
-        })
-    };
-    frame.fill(&outline(1.0), fill);
-    for k in [0.25, 0.5, 0.75] {
-        frame.stroke(
-            &outline(k),
-            Stroke::default()
-                .with_color(rgba(metal.dark, 0.5))
-                .with_width(g.case * 0.006),
-        );
-    }
 }
 
 // ---------------------------------------------------------------- markers

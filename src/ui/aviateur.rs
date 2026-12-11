@@ -1,5 +1,5 @@
 //! "Aviateur" — a large pilot's watch in the observation-watch tradition:
-//! bead-blasted steel case with an onion crown, matte black dial, a
+//! bead-blasted steel case, matte black dial, a
 //! triangle flanked by two dots at 12, bold luminous numerals, propeller
 //! hands, an eight-day power reserve at 3, day/night at 9 and a date at 6.
 //!
@@ -40,7 +40,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     let g = Geom::new(frame.size());
     let r = g.dial;
 
-    draw_case_with(frame, &g, STEEL, Crown::Onion);
+    draw_case(frame, &g, STEEL);
     radial_disc(frame, g.c, r, DIAL_EDGE, DIAL_CENTER);
     inner_shadow(frame, g.c, r, r * 0.010, 0.30);
 
