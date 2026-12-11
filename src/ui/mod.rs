@@ -1,10 +1,14 @@
 mod aviateur;
+mod bauhaus;
 mod common;
 mod email;
 pub mod face;
 pub mod fonts;
 mod grand;
+mod guilloche;
 mod nuit;
+mod octogone;
 mod opaline;
+mod plongeur;
 mod quantieme;
 pub mod theme;

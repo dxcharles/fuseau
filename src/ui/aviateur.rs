@@ -8,8 +8,7 @@
 
 use std::f32::consts::TAU;
 
-use iced::widget::canvas::path::Builder;
-use iced::widget::canvas::{Frame, LineCap, LineJoin, Path, Stroke};
+use iced::widget::canvas::{Frame, Path, Stroke};
 use iced::{Color, Point, Size};
 
 use super::common::*;
@@ -83,6 +82,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
             &n.to_string(),
             g.polar(r * NUMERALS_R, a),
             r * 0.15,
+            0.14,
             LUME,
         );
     }
@@ -134,6 +134,7 @@ fn draw_reserve_scale(frame: &mut Frame, g: &Geom) {
                 &d.to_string(),
                 polar(c, s * 0.54, a),
                 s * 0.22,
+                0.14,
                 PRINT,
             );
         }
@@ -171,105 +172,7 @@ fn draw_date(frame: &mut Frame, g: &Geom, day: i8) {
         STEEL.mid,
     );
     frame.fill_rectangle(tl, size, rgb(0x10, 0x11, 0x13));
-    draw_number(frame, &day.to_string(), center, r * 0.065, PRINT);
-}
-
-// ---------------------------------------------------------------- figures
-
-/// Width of each figure, in figure heights.
-const FIGURE_W: f32 = 0.58;
-const FIGURE_GAP: f32 = 0.20;
-
-fn advance(d: char) -> f32 {
-    if d == '1' { 0.40 } else { FIGURE_W }
-}
-
-/// Draws `digits` centred on `center`, `h` tall.
-fn draw_number(frame: &mut Frame, digits: &str, center: Point, h: f32, color: Color) {
-    let total: f32 = digits.chars().map(advance).sum::<f32>()
-        + FIGURE_GAP * (digits.chars().count() as f32 - 1.0);
-    let mut x = center.x - total * h / 2.0;
-    let top = center.y - h / 2.0;
-    let stroke = Stroke::default()
-        .with_color(color)
-        .with_width(h * 0.14)
-        .with_line_cap(LineCap::Round)
-        .with_line_join(LineJoin::Round);
-    for d in digits.chars() {
-        let origin = Point::new(x, top);
-        frame.stroke(&Path::new(|b| figure(b, d, origin, h)), stroke);
-        x += (advance(d) + FIGURE_GAP) * h;
-    }
-}
-
-/// One figure in a box `h` tall whose top left is `o`. Coordinates below
-/// are fractions of the height; angles are screen degrees (0 = right,
-/// 90 = down).
-fn figure(b: &mut Builder, d: char, o: Point, h: f32) {
-    let p = |x: f32, y: f32| Point::new(o.x + x * h, o.y + y * h);
-    let arc =
-        |b: &mut Builder, cx: f32, cy: f32, rx: f32, ry: f32, from: f32, to: f32, join: bool| {
-            const STEPS: usize = 32;
-            for k in 0..=STEPS {
-                let t = (from + (to - from) * k as f32 / STEPS as f32).to_radians();
-                let q = p(cx + rx * t.cos(), cy + ry * t.sin());
-                if k == 0 && !join {
-                    b.move_to(q);
-                } else {
-                    b.line_to(q);
-                }
-            }
-        };
-    let w = FIGURE_W;
-    match d {
-        '0' => arc(b, w / 2.0, 0.5, w / 2.0, 0.5, 0.0, 360.0, false),
-        '1' => {
-            b.move_to(p(0.06, 0.20));
-            b.line_to(p(0.28, 0.0));
-            b.line_to(p(0.28, 1.0));
-        }
-        '2' => {
-            arc(b, w / 2.0, 0.28, 0.28, 0.27, 195.0, 400.0, false);
-            b.line_to(p(0.0, 1.0));
-            b.line_to(p(w, 1.0));
-        }
-        '3' => {
-            arc(b, w / 2.0, 0.26, 0.25, 0.25, 205.0, 450.0, false);
-            arc(b, w / 2.0, 0.745, w / 2.0, 0.255, -90.0, 155.0, true);
-        }
-        '4' => {
-            b.move_to(p(0.44, 1.0));
-            b.line_to(p(0.44, 0.0));
-            b.line_to(p(0.0, 0.68));
-            b.line_to(p(w, 0.68));
-        }
-        '5' => {
-            b.move_to(p(0.54, 0.0));
-            b.line_to(p(0.08, 0.0));
-            b.line_to(p(0.05, 0.47));
-            arc(b, w / 2.0, 0.68, w / 2.0, 0.32, 222.0, 512.0, true);
-        }
-        '6' => {
-            arc(b, w / 2.0, 0.70, w / 2.0, 0.30, 0.0, 360.0, false);
-            b.move_to(p(0.50, 0.02));
-            b.quadratic_curve_to(p(0.03, 0.25), p(0.0, 0.70));
-        }
-        '7' => {
-            b.move_to(p(0.0, 0.0));
-            b.line_to(p(w, 0.0));
-            b.line_to(p(0.18, 1.0));
-        }
-        '8' => {
-            arc(b, w / 2.0, 0.25, 0.24, 0.24, 0.0, 360.0, false);
-            arc(b, w / 2.0, 0.73, w / 2.0, 0.27, 0.0, 360.0, false);
-        }
-        '9' => {
-            arc(b, w / 2.0, 0.30, w / 2.0, 0.30, 0.0, 360.0, false);
-            b.move_to(p(w, 0.30));
-            b.quadratic_curve_to(p(0.55, 0.75), p(0.08, 0.98));
-        }
-        _ => {}
-    }
+    draw_number(frame, &day.to_string(), center, r * 0.065, 0.14, PRINT);
 }
 
 // ------------------------------------------------------------------ hands

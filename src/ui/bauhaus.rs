@@ -1,0 +1,153 @@
+//! "Bauhaus" — a functionalist watch in the manner of the Bauhaus school:
+//! slim steel case, galvanised silver-white dial, hairline sans numerals
+//! alternating with baton markers, slender blued hands and small seconds
+//! at 6. Nothing on the dial that does not tell the time.
+
+use std::f32::consts::TAU;
+
+use iced::widget::canvas::{Frame, LineCap, Path, Stroke};
+use iced::{Color, Point};
+
+use super::common::*;
+use super::face::Context;
+use super::fonts;
+
+const DIAL_CENTER: Color = rgb(0xF5, 0xF4, 0xEF);
+const DIAL_EDGE: Color = rgb(0xE2, 0xE1, 0xDA);
+const SUB_BASE: Color = rgb(0xEC, 0xEB, 0xE5);
+const PRINT: Color = rgb(0x22, 0x22, 0x26);
+
+const SECONDS_Y: f32 = 0.47;
+const SECONDS_R: f32 = 0.19;
+
+pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
+    let g = Geom::new(frame.size());
+    let r = g.dial;
+
+    draw_case(frame, &g, STEEL);
+    radial_disc(frame, g.c, r, DIAL_EDGE, DIAL_CENTER);
+    inner_shadow(frame, g.c, r, r * 0.008, 0.10);
+
+    // Minute track: hairlines, a little heavier every five minutes.
+    for i in 0..60 {
+        let a = i as f32 / 60.0 * TAU;
+        let (inner, width) = if i % 5 == 0 {
+            (0.905, 0.008)
+        } else {
+            (0.925, 0.004)
+        };
+        frame.stroke(
+            &Path::line(g.polar(r * inner, a), g.polar(r * 0.965, a)),
+            Stroke::default().with_color(PRINT).with_width(r * width),
+        );
+    }
+
+    // Even hours in figures, odd hours as batons; 6 gives way to the
+    // seconds.
+    for h in 1..=12 {
+        let a = h as f32 / 12.0 * TAU;
+        if h == 6 {
+            continue;
+        }
+        if h % 2 == 0 {
+            draw_number(
+                frame,
+                &h.to_string(),
+                g.polar(r * 0.74, a),
+                r * 0.155,
+                0.062,
+                PRINT,
+            );
+        } else {
+            frame.stroke(
+                &Path::line(g.polar(r * 0.66, a), g.polar(r * 0.84, a)),
+                Stroke::default().with_color(PRINT).with_width(r * 0.011),
+            );
+        }
+    }
+
+    label(
+        frame,
+        "Fuseau",
+        g.at(0.0, -0.33),
+        r * 0.105,
+        fonts::DIAL_ITALIC,
+        PRINT,
+    );
+    label(
+        frame,
+        "BAUHAUS",
+        g.at(0.0, -0.235),
+        r * 0.036,
+        fonts::DIAL_ROMAN,
+        rgba(PRINT, 0.7),
+    );
+    day_night_aperture(
+        frame,
+        g.at(0.0, -0.49),
+        r * 0.058,
+        ctx.reading.is_day(),
+        STEEL.mid,
+    );
+
+    let sc = g.at(0.0, SECONDS_Y);
+    let s = r * SECONDS_R;
+    sunk_subdial(frame, sc, s, r, SUB_BASE, rgba(PRINT, 0.45));
+    for i in 0..60 {
+        let a = i as f32 / 60.0 * TAU;
+        let (inner, width) = if i % 10 == 0 {
+            (0.70, 0.022)
+        } else if i % 5 == 0 {
+            (0.78, 0.016)
+        } else {
+            (0.85, 0.011)
+        };
+        frame.stroke(
+            &Path::line(polar(sc, s * inner, a), polar(sc, s * 0.94, a)),
+            Stroke::default().with_color(PRINT).with_width(s * width),
+        );
+    }
+}
+
+/// A slender straight hand with a short counterpoise.
+fn baton(frame: &mut Frame, length: f32, tail: f32, width: f32, color: Color, lit: bool) {
+    frame.stroke(
+        &Path::line(Point::new(0.0, tail), Point::new(0.0, -length)),
+        Stroke::default().with_color(color).with_width(width),
+    );
+    if lit {
+        // The polished flank of tempered steel.
+        frame.stroke(
+            &Path::line(
+                Point::new(-width * 0.22, tail * 0.6),
+                Point::new(-width * 0.22, -length * 0.97),
+            ),
+            Stroke::default()
+                .with_color(rgba(BLUED_LIGHT, 0.75))
+                .with_width(width * 0.28)
+                .with_line_cap(LineCap::Round),
+        );
+    }
+}
+
+pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
+    let g = Geom::new(frame.size());
+    let r = g.dial;
+    let a = &ctx.angles;
+
+    let s = r * SECONDS_R;
+    let sc = g.at(0.0, SECONDS_Y);
+    with_shadow(frame, sc, r, 0.006, a.second as f32, BLUED, |f, c, _| {
+        baton(f, s * 0.88, s * 0.24, s * 0.045, c, false);
+        f.fill(&Path::circle(Point::ORIGIN, s * 0.085), c);
+    });
+
+    with_shadow(frame, g.c, r, 0.010, a.hour as f32, BLUED, |f, c, lit| {
+        baton(f, r * 0.50, r * 0.10, r * 0.030, c, lit)
+    });
+    with_shadow(frame, g.c, r, 0.016, a.minute as f32, BLUED, |f, c, lit| {
+        baton(f, r * 0.84, r * 0.12, r * 0.022, c, lit)
+    });
+    draw_cap(frame, g.c, r * 0.032);
+    draw_glare(frame, &g);
+}

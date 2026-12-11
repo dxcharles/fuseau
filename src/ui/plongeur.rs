@@ -1,0 +1,278 @@
+//! "Plongeur" — a professional diver's watch: steel case, a black
+//! sixty-minute timing bezel with a luminous pearl at zero, a matte black
+//! dial with large luminous dots, batons and a triangle at 12 in white-gold
+//! surrounds, broad sword hands, a lollipop seconds hand and a date at 3.
+
+use std::f32::consts::TAU;
+
+use iced::widget::canvas::{Frame, Path, Stroke};
+use iced::{Color, Point, Size};
+
+use super::common::*;
+use super::face::Context;
+use super::fonts;
+
+const DIAL_CENTER: Color = rgb(0x1C, 0x1D, 0x21);
+const DIAL_EDGE: Color = rgb(0x0A, 0x0B, 0x0D);
+const INSERT: Color = rgb(0x12, 0x13, 0x16);
+const ENGRAVING: Color = rgb(0xD9, 0xDB, 0xDE);
+const LUME: Color = rgb(0xEE, 0xF2, 0xE2);
+const PRINT: Color = rgb(0xE8, 0xE8, 0xE6);
+const RED: Color = rgb(0xD2, 0x3A, 0x34);
+
+/// Dial opening, in `Geom::dial` radii: the timing bezel takes the rest.
+const OPENING: f32 = 0.775;
+
+pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
+    let g = Geom::new(frame.size());
+    let r = g.dial * OPENING;
+
+    draw_case(frame, &g, STEEL);
+    draw_bezel(frame, &g);
+
+    radial_disc(frame, g.c, r, DIAL_EDGE, DIAL_CENTER);
+    inner_shadow(frame, g.c, r, r * 0.012, 0.30);
+
+    for i in 0..60 {
+        let a = i as f32 / 60.0 * TAU;
+        let (inner, width) = if i % 5 == 0 {
+            (0.915, 0.016)
+        } else {
+            (0.935, 0.008)
+        };
+        frame.stroke(
+            &Path::line(g.polar(r * inner, a), g.polar(r * 0.975, a)),
+            Stroke::default().with_color(PRINT).with_width(r * width),
+        );
+    }
+
+    // Luminous markers in polished surrounds.
+    let at = r * 0.755;
+    for h in 0..12 {
+        let a = h as f32 / 12.0 * TAU;
+        match h {
+            0 => {
+                let tri = |grow: f32| {
+                    Path::new(|b| {
+                        b.move_to(g.polar(at - r * (0.105 + grow * 1.6), 0.0));
+                        b.line_to(g.polar(at + r * (0.105 + grow), -0.150 - grow * 1.6));
+                        b.line_to(g.polar(at + r * (0.105 + grow), 0.150 + grow * 1.6));
+                        b.close();
+                    })
+                };
+                frame.fill(&tri(0.016), WHITE_GOLD.mid);
+                frame.fill(&tri(0.0), LUME);
+            }
+            3 => {}
+            6 | 9 => {
+                for (len, width, color) in [
+                    (r * 0.121, r * 0.107, WHITE_GOLD.mid),
+                    (r * 0.105, r * 0.075, LUME),
+                ] {
+                    frame.stroke(
+                        &Path::line(g.polar(at - len, a), g.polar(at + len, a)),
+                        Stroke::default().with_color(color).with_width(width),
+                    );
+                }
+            }
+            _ => {
+                frame.fill(&Path::circle(g.polar(at, a), r * 0.074), WHITE_GOLD.mid);
+                frame.fill(&Path::circle(g.polar(at, a), r * 0.058), LUME);
+            }
+        }
+    }
+
+    label(
+        frame,
+        "Fuseau",
+        g.at(0.0, -0.36 * OPENING),
+        r * 0.125,
+        fonts::DIAL_ITALIC,
+        PRINT,
+    );
+    label(
+        frame,
+        "PLONGEUR",
+        g.at(0.0, -0.255 * OPENING),
+        r * 0.044,
+        fonts::DIAL_ROMAN,
+        rgba(PRINT, 0.8),
+    );
+    label(
+        frame,
+        "300 m",
+        g.at(0.0, 0.215 * OPENING),
+        r * 0.058,
+        fonts::DIAL_ROMAN,
+        RED,
+    );
+    day_night_aperture(
+        frame,
+        g.at(0.0, 0.40 * OPENING),
+        r * 0.080,
+        ctx.reading.is_day(),
+        STEEL.mid,
+    );
+    date_window(
+        frame,
+        g.polar(r * 0.735, TAU / 4.0),
+        Size::new(r * 0.21, r * 0.16),
+        r * 0.135,
+        &ctx.reading.day_of_month().to_string(),
+        WHITE_GOLD.mid,
+    );
+}
+
+/// The timing bezel: a black insert engraved with a sixty-minute scale,
+/// graduated minute by minute for the first quarter of an hour.
+fn draw_bezel(frame: &mut Frame, g: &Geom) {
+    let outer = g.dial;
+    let inner = g.dial * OPENING * 1.03;
+    let mid = (outer + inner) / 2.0;
+    let band = outer - inner;
+    frame.fill(&Path::circle(g.c, outer), INSERT);
+    // A soft sheen on the upper left of the insert.
+    frame.fill(
+        &Path::circle(g.c, outer),
+        metal_fill(
+            g.c,
+            outer,
+            [
+                rgba(Color::WHITE, 0.10),
+                rgba(Color::WHITE, 0.0),
+                rgba(Color::BLACK, 0.25),
+            ],
+            false,
+        ),
+    );
+
+    for i in 0..60 {
+        let a = i as f32 / 60.0 * TAU;
+        if i == 0 {
+            let tri = Path::new(|b| {
+                b.move_to(g.polar(mid - band * 0.34, 0.0));
+                b.line_to(g.polar(mid + band * 0.36, -0.095));
+                b.line_to(g.polar(mid + band * 0.36, 0.095));
+                b.close();
+            });
+            frame.fill(&tri, ENGRAVING);
+            frame.fill(
+                &Path::circle(g.polar(mid + band * 0.10, 0.0), band * 0.13),
+                LUME,
+            );
+        } else if i % 10 == 0 {
+            frame.with_save(|f| {
+                let at = g.polar(mid, a);
+                f.translate(iced::Vector::new(at.x, at.y));
+                f.rotate(a);
+                draw_number(
+                    f,
+                    &i.to_string(),
+                    Point::ORIGIN,
+                    band * 0.56,
+                    0.15,
+                    ENGRAVING,
+                );
+            });
+        } else if i % 5 == 0 {
+            frame.stroke(
+                &Path::line(g.polar(mid - band * 0.27, a), g.polar(mid + band * 0.27, a)),
+                Stroke::default()
+                    .with_color(ENGRAVING)
+                    .with_width(band * 0.13),
+            );
+        } else if i < 15 {
+            frame.stroke(
+                &Path::line(g.polar(mid + band * 0.02, a), g.polar(mid + band * 0.30, a)),
+                Stroke::default()
+                    .with_color(ENGRAVING)
+                    .with_width(band * 0.05),
+            );
+        }
+    }
+
+    // Polished lip between insert and dial.
+    let stops = [STEEL.light, STEEL.mid, STEEL.dark];
+    frame.fill(
+        &Path::circle(g.c, inner),
+        metal_fill(g.c, inner, stops, true),
+    );
+    frame.stroke(
+        &Path::circle(g.c, g.dial * OPENING * 1.003),
+        Stroke::default()
+            .with_color(rgba(STEEL.dark, 0.9))
+            .with_width(g.dial * 0.006),
+    );
+}
+
+/// A sword hand: a polished blade around a luminous panel.
+struct Sword {
+    length: f32,
+    width: f32,
+    tail: f32,
+}
+
+impl Sword {
+    fn outline(&self, inset: f32) -> Path {
+        let (l, w) = (self.length, self.width / 2.0 * (1.0 - inset));
+        let start = if inset > 0.0 { -l * 0.24 } else { self.tail };
+        Path::new(|b| {
+            b.move_to(Point::new(-w * 0.62, start));
+            b.line_to(Point::new(-w, -l * 0.74));
+            b.line_to(Point::new(0.0, -l * (1.0 - inset * 0.16)));
+            b.line_to(Point::new(w, -l * 0.74));
+            b.line_to(Point::new(w * 0.62, start));
+            b.close();
+        })
+    }
+
+    fn draw(&self, frame: &mut Frame, color: Color, lit: bool) {
+        frame.fill(&self.outline(0.0), color);
+        frame.fill(&Path::circle(Point::ORIGIN, self.width * 0.55), color);
+        if lit {
+            frame.fill(&self.outline(0.42), LUME);
+        }
+    }
+}
+
+/// Seconds hand with a luminous disc near the tip.
+fn lollipop(frame: &mut Frame, r: f32, color: Color, lit: bool) {
+    frame.stroke(
+        &Path::line(Point::new(0.0, r * 0.22), Point::new(0.0, -r * 0.92)),
+        Stroke::default().with_color(color).with_width(r * 0.012),
+    );
+    frame.fill(&Path::circle(Point::new(0.0, r * 0.22), r * 0.030), color);
+    frame.fill(&Path::circle(Point::new(0.0, -r * 0.62), r * 0.046), color);
+    if lit {
+        frame.fill(&Path::circle(Point::new(0.0, -r * 0.62), r * 0.031), LUME);
+    }
+}
+
+pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
+    let g = Geom::new(frame.size());
+    let r = g.dial * OPENING;
+    let a = &ctx.angles;
+    let metal = WHITE_GOLD.mid;
+
+    let hour = Sword {
+        length: r * 0.52,
+        width: r * 0.125,
+        tail: r * 0.08,
+    };
+    let minute = Sword {
+        length: r * 0.86,
+        width: r * 0.095,
+        tail: r * 0.10,
+    };
+    with_shadow(frame, g.c, r, 0.012, a.hour as f32, metal, |f, c, lit| {
+        hour.draw(f, c, lit)
+    });
+    with_shadow(frame, g.c, r, 0.018, a.minute as f32, metal, |f, c, lit| {
+        minute.draw(f, c, lit)
+    });
+    with_shadow(frame, g.c, r, 0.024, a.second as f32, metal, |f, c, lit| {
+        lollipop(f, r, c, lit)
+    });
+    draw_metal_cap(frame, g.c, r * 0.040, WHITE_GOLD);
+    draw_glare(frame, &Geom { dial: r, ..g });
+}

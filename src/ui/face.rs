@@ -12,7 +12,9 @@ use crate::complications::{Calendar, Tourbillon};
 use crate::movement::HandAngles;
 use crate::time::Reading;
 
-use super::{aviateur, email, grand, nuit, opaline, quantieme};
+use super::{
+    aviateur, bauhaus, email, grand, guilloche, nuit, octogone, opaline, plongeur, quantieme,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FaceKind {
@@ -28,14 +30,26 @@ pub enum FaceKind {
     Nuit,
     /// Large pilot's watch: black dial, luminous numerals, eight-day reserve.
     Aviateur,
+    /// Engine-turned silver dial, Roman chapter ring, off-centre seconds.
+    Guilloche,
+    /// Functionalist steel watch: hairline numerals, slim blued hands.
+    Bauhaus,
+    /// Steel sports watch: octagonal bezel, embossed blue dial.
+    Octogone,
+    /// Diver's watch: timing bezel, luminous markers, sword hands.
+    Plongeur,
 }
 
 impl FaceKind {
-    pub const ALL: [FaceKind; 6] = [
+    pub const ALL: [FaceKind; 10] = [
         FaceKind::Email,
+        FaceKind::Guilloche,
         FaceKind::Opaline,
         FaceKind::Quantieme,
         FaceKind::Nuit,
+        FaceKind::Bauhaus,
+        FaceKind::Octogone,
+        FaceKind::Plongeur,
         FaceKind::Aviateur,
         FaceKind::Grande,
     ];
@@ -49,6 +63,10 @@ impl FaceKind {
             FaceKind::Quantieme => "quantieme",
             FaceKind::Nuit => "nuit",
             FaceKind::Aviateur => "aviateur",
+            FaceKind::Guilloche => "guilloche",
+            FaceKind::Bauhaus => "bauhaus",
+            FaceKind::Octogone => "octogone",
+            FaceKind::Plongeur => "plongeur",
         }
     }
 
@@ -64,6 +82,10 @@ impl FaceKind {
             FaceKind::Quantieme => "Quantième",
             FaceKind::Nuit => "Nuit",
             FaceKind::Aviateur => "Aviateur",
+            FaceKind::Guilloche => "Guilloché",
+            FaceKind::Bauhaus => "Bauhaus",
+            FaceKind::Octogone => "Octogone",
+            FaceKind::Plongeur => "Plongeur",
         }
     }
 
@@ -75,7 +97,11 @@ impl FaceKind {
             | FaceKind::Opaline
             | FaceKind::Quantieme
             | FaceKind::Nuit
-            | FaceKind::Aviateur => base,
+            | FaceKind::Aviateur
+            | FaceKind::Guilloche
+            | FaceKind::Bauhaus
+            | FaceKind::Octogone
+            | FaceKind::Plongeur => base,
             // The moon disc turns ~0.25° an hour: redraw hourly.
             FaceKind::Grande => {
                 base | (ctx.calendar.month as u64) << 8
@@ -136,6 +162,10 @@ impl<Message> canvas::Program<Message> for WatchFace<'_> {
                 FaceKind::Quantieme => quantieme::draw_dial(f, &self.ctx),
                 FaceKind::Nuit => nuit::draw_dial(f, &self.ctx),
                 FaceKind::Aviateur => aviateur::draw_dial(f, &self.ctx),
+                FaceKind::Guilloche => guilloche::draw_dial(f, &self.ctx),
+                FaceKind::Bauhaus => bauhaus::draw_dial(f, &self.ctx),
+                FaceKind::Octogone => octogone::draw_dial(f, &self.ctx),
+                FaceKind::Plongeur => plongeur::draw_dial(f, &self.ctx),
             });
         let mut moving = Frame::new(renderer, bounds.size());
         match self.kind {
@@ -145,6 +175,10 @@ impl<Message> canvas::Program<Message> for WatchFace<'_> {
             FaceKind::Quantieme => quantieme::draw_moving(&mut moving, &self.ctx),
             FaceKind::Nuit => nuit::draw_moving(&mut moving, &self.ctx),
             FaceKind::Aviateur => aviateur::draw_moving(&mut moving, &self.ctx),
+            FaceKind::Guilloche => guilloche::draw_moving(&mut moving, &self.ctx),
+            FaceKind::Bauhaus => bauhaus::draw_moving(&mut moving, &self.ctx),
+            FaceKind::Octogone => octogone::draw_moving(&mut moving, &self.ctx),
+            FaceKind::Plongeur => plongeur::draw_moving(&mut moving, &self.ctx),
         }
         vec![dial, moving.into_geometry()]
     }

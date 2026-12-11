@@ -514,8 +514,12 @@ impl App {
             sizes,
             text("Theme:").size(13).color(p.muted),
             themes,
-            text(shortcut).size(12).color(p.muted),
-            pill(p, "+  Add city", Message::OpenSearch(SearchMode::Add)),
+            pill(
+                p,
+                "+  Add city",
+                shortcut,
+                Message::OpenSearch(SearchMode::Add)
+            ),
         ]
         .spacing(14)
         .align_y(Center)
@@ -860,32 +864,36 @@ fn on_event(event: Event, _status: event::Status, _window: window::Id) -> Option
     }
 }
 
-/// Primary rounded button.
-fn pill(p: Palette, label: &str, on_press: Message) -> Element<'_, Message> {
-    button(text(label).size(15))
-        .on_press(on_press)
-        .padding([8, 16])
-        .style(move |_, status| button::Style {
-            background: Some(
-                Color {
-                    a: if matches!(status, button::Status::Hovered) {
-                        0.30
-                    } else {
-                        0.18
-                    },
-                    ..p.accent
-                }
-                .into(),
-            ),
-            text_color: p.label,
-            border: Border {
-                radius: 18.0.into(),
-                width: 1.0,
-                color: Color { a: 0.6, ..p.accent },
-            },
-            ..button::Style::default()
-        })
-        .into()
+/// Primary rounded button, with its keyboard shortcut as a quiet hint.
+fn pill<'a>(p: Palette, label: &'a str, hint: &'a str, on_press: Message) -> Element<'a, Message> {
+    button(
+        row![text(label).size(15), text(hint).size(12).color(p.muted)]
+            .spacing(10)
+            .align_y(Center),
+    )
+    .on_press(on_press)
+    .padding([8, 16])
+    .style(move |_, status| button::Style {
+        background: Some(
+            Color {
+                a: if matches!(status, button::Status::Hovered) {
+                    0.30
+                } else {
+                    0.18
+                },
+                ..p.accent
+            }
+            .into(),
+        ),
+        text_color: p.label,
+        border: Border {
+            radius: 18.0.into(),
+            width: 1.0,
+            color: Color { a: 0.6, ..p.accent },
+        },
+        ..button::Style::default()
+    })
+    .into()
 }
 
 /// Small translucent control.

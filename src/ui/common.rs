@@ -4,7 +4,8 @@
 use std::f32::consts::{FRAC_PI_4, TAU};
 
 use iced::alignment::Vertical;
-use iced::widget::canvas::{Fill, Frame, LineCap, Path, Stroke, Text, gradient};
+use iced::widget::canvas::path::Builder;
+use iced::widget::canvas::{Fill, Frame, LineCap, LineJoin, Path, Stroke, Text, gradient};
 use iced::{Color, Font, Pixels, Point, Size, Vector};
 
 // ---------------------------------------------------------------- palette
@@ -174,6 +175,30 @@ pub fn draw_case(frame: &mut Frame, g: &Geom, metal: Metal) {
             .with_color(rgba(metal.dark, 0.55))
             .with_width(g.case * 0.006),
     );
+    // Polish: a soft highlight where the rounded bezel faces the light, and
+    // a fainter glow of reflected light opposite it.
+    let crown = (g.case + g.dial * 1.035) / 2.0;
+    let band = g.case - g.dial * 1.035;
+    for (centre, spread, alpha) in [(-FRAC_PI_4, 1.15, 0.55), (3.0 * FRAC_PI_4, 0.8, 0.16)] {
+        const STEPS: usize = 36;
+        for k in 0..STEPS {
+            let t = |i: usize| i as f32 / STEPS as f32 * 2.0 - 1.0;
+            let fall = (1.0 - t(k).abs()).powi(2);
+            // Slight overlap hides the joins between segments.
+            let (from, to) = (centre + spread * t(k), centre + spread * (t(k + 1) + 0.01));
+            let arc = Path::new(|b| {
+                b.move_to(g.polar(crown, from));
+                b.line_to(g.polar(crown, (from + to) / 2.0));
+                b.line_to(g.polar(crown, to));
+            });
+            frame.stroke(
+                &arc,
+                Stroke::default()
+                    .with_color(rgba(Color::WHITE, alpha * fall))
+                    .with_width(band * 0.30),
+            );
+        }
+    }
     // Chamfer: a narrow band lit the other way, as if it slopes inwards.
     frame.fill(
         &Path::circle(g.c, g.dial * 1.035),
@@ -831,4 +856,174 @@ pub fn date_window(
         crate::ui::fonts::DIAL_ROMAN,
         INK,
     );
+}
+
+// ------------------------------------------------------------ sans figures
+//
+// The bundled fonts are serif; sports and instrument dials want plain sans
+// figures, so these are drawn as geometric strokes.
+
+/// Width of each figure, in figure heights.
+const FIGURE_W: f32 = 0.58;
+const FIGURE_GAP: f32 = 0.20;
+
+fn advance(d: char) -> f32 {
+    if d == '1' { 0.40 } else { FIGURE_W }
+}
+
+/// Draws `digits` centred on `center`, `h` tall, in strokes `weight` figure
+/// heights wide.
+pub fn draw_number(
+    frame: &mut Frame,
+    digits: &str,
+    center: Point,
+    h: f32,
+    weight: f32,
+    color: Color,
+) {
+    let total: f32 = digits.chars().map(advance).sum::<f32>()
+        + FIGURE_GAP * (digits.chars().count() as f32 - 1.0);
+    let mut x = center.x - total * h / 2.0;
+    let top = center.y - h / 2.0;
+    let stroke = Stroke::default()
+        .with_color(color)
+        .with_width(h * weight)
+        .with_line_cap(LineCap::Round)
+        .with_line_join(LineJoin::Round);
+    for d in digits.chars() {
+        let origin = Point::new(x, top);
+        frame.stroke(&Path::new(|b| figure(b, d, origin, h)), stroke);
+        x += (advance(d) + FIGURE_GAP) * h;
+    }
+}
+
+/// One figure in a box `h` tall whose top left is `o`. Coordinates below
+/// are fractions of the height; angles are screen degrees (0 = right,
+/// 90 = down).
+fn figure(b: &mut Builder, d: char, o: Point, h: f32) {
+    let p = |x: f32, y: f32| Point::new(o.x + x * h, o.y + y * h);
+    let arc =
+        |b: &mut Builder, cx: f32, cy: f32, rx: f32, ry: f32, from: f32, to: f32, join: bool| {
+            const STEPS: usize = 32;
+            for k in 0..=STEPS {
+                let t = (from + (to - from) * k as f32 / STEPS as f32).to_radians();
+                let q = p(cx + rx * t.cos(), cy + ry * t.sin());
+                if k == 0 && !join {
+                    b.move_to(q);
+                } else {
+                    b.line_to(q);
+                }
+            }
+        };
+    let w = FIGURE_W;
+    match d {
+        '0' => arc(b, w / 2.0, 0.5, w / 2.0, 0.5, 0.0, 360.0, false),
+        '1' => {
+            b.move_to(p(0.06, 0.20));
+            b.line_to(p(0.28, 0.0));
+            b.line_to(p(0.28, 1.0));
+        }
+        '2' => {
+            arc(b, w / 2.0, 0.28, 0.28, 0.27, 195.0, 400.0, false);
+            b.line_to(p(0.0, 1.0));
+            b.line_to(p(w, 1.0));
+        }
+        '3' => {
+            arc(b, w / 2.0, 0.26, 0.25, 0.25, 205.0, 450.0, false);
+            arc(b, w / 2.0, 0.745, w / 2.0, 0.255, -90.0, 155.0, true);
+        }
+        '4' => {
+            b.move_to(p(0.44, 1.0));
+            b.line_to(p(0.44, 0.0));
+            b.line_to(p(0.0, 0.68));
+            b.line_to(p(w, 0.68));
+        }
+        '5' => {
+            b.move_to(p(0.54, 0.0));
+            b.line_to(p(0.08, 0.0));
+            b.line_to(p(0.05, 0.47));
+            arc(b, w / 2.0, 0.68, w / 2.0, 0.32, 222.0, 512.0, true);
+        }
+        '6' => {
+            arc(b, w / 2.0, 0.70, w / 2.0, 0.30, 0.0, 360.0, false);
+            b.move_to(p(0.50, 0.02));
+            b.quadratic_curve_to(p(0.03, 0.25), p(0.0, 0.70));
+        }
+        '7' => {
+            b.move_to(p(0.0, 0.0));
+            b.line_to(p(w, 0.0));
+            b.line_to(p(0.18, 1.0));
+        }
+        '8' => {
+            arc(b, w / 2.0, 0.25, 0.24, 0.24, 0.0, 360.0, false);
+            arc(b, w / 2.0, 0.73, w / 2.0, 0.27, 0.0, 360.0, false);
+        }
+        '9' => {
+            arc(b, w / 2.0, 0.30, w / 2.0, 0.30, 0.0, 360.0, false);
+            b.move_to(p(w, 0.30));
+            b.quadratic_curve_to(p(0.55, 0.75), p(0.08, 0.98));
+        }
+        _ => {}
+    }
+}
+
+// ------------------------------------------------------------ dial details
+
+/// Centred text standing on the circle of `radius` around `center`: its top
+/// points outwards, as on a chapter ring read from the centre of the dial.
+#[allow(clippy::too_many_arguments)]
+pub fn radial_label(
+    frame: &mut Frame,
+    content: &str,
+    center: Point,
+    radius: f32,
+    angle: f32,
+    size: f32,
+    font: Font,
+    color: Color,
+) {
+    let at = polar(center, radius, angle);
+    frame.with_save(|f| {
+        f.translate(Vector::new(at.x, at.y));
+        f.rotate(angle);
+        label(f, content, Point::ORIGIN, size, font, color);
+    });
+}
+
+/// A ring of `count` small beads, the border between two dial finishes.
+pub fn beads(frame: &mut Frame, center: Point, radius: f32, count: usize, size: f32, color: Color) {
+    for i in 0..count {
+        let a = i as f32 / count as f32 * TAU;
+        frame.fill(&Path::circle(polar(center, radius, a), size), color);
+    }
+}
+
+/// Parallel straight lines `pitch` apart covering the disc of `radius`
+/// around `center`, each trimmed to the disc. `direction` is the angle of
+/// the lines in radians clockwise from 12; `shift` moves the whole set
+/// sideways, in pitches. The building block of engine-turned patterns.
+#[allow(clippy::too_many_arguments)]
+pub fn hatch(
+    frame: &mut Frame,
+    center: Point,
+    radius: f32,
+    direction: f32,
+    pitch: f32,
+    shift: f32,
+    width: f32,
+    color: Color,
+) {
+    let along = Vector::new(direction.sin(), -direction.cos());
+    let across = Vector::new(along.y, -along.x);
+    let n = (radius / pitch).ceil() as i32;
+    let stroke = Stroke::default().with_color(color).with_width(width);
+    for k in -n..=n {
+        let d = (k as f32 + shift) * pitch;
+        if d.abs() >= radius {
+            continue;
+        }
+        let half = (radius * radius - d * d).sqrt();
+        let mid = center + across * d;
+        frame.stroke(&Path::line(mid - along * half, mid + along * half), stroke);
+    }
 }
