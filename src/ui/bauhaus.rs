@@ -23,11 +23,12 @@ const SECONDS_R: f32 = 0.19;
 pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     let print = ctx.print(PRINT);
     let case = ctx.case_metal(STEEL);
-    let g = Geom::new(frame.size());
+    let g = Geom::new(frame.size()).tinted(ctx.dial_tint(DIAL_CENTER));
     let r = g.dial;
 
     draw_case(frame, &g, case);
-    radial_disc(frame, g.c, r, DIAL_EDGE, DIAL_CENTER);
+    radial_disc(frame, g.c, r, g.tint.of(DIAL_EDGE), g.tint.of(DIAL_CENTER));
+    sunburst(frame, g.c, r, &g.tint);
     inner_shadow(frame, g.c, r, r * 0.008, 0.10);
 
     // Minute track: hairlines, a little heavier every five minutes.
@@ -94,7 +95,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
 
     let sc = g.at(0.0, SECONDS_Y);
     let s = r * SECONDS_R;
-    sunk_subdial(frame, sc, s, r, SUB_BASE, rgba(print, 0.45));
+    sunk_subdial(frame, sc, s, r, g.tint.of(SUB_BASE), rgba(print, 0.45));
     for i in 0..60 {
         let a = i as f32 / 60.0 * TAU;
         let (inner, width) = if i % 10 == 0 {

@@ -39,11 +39,11 @@ const NUMERALS: [&str; 12] = [
 pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     let ink = ctx.print(INK);
     let case = ctx.case_metal(ROSE_GOLD);
-    let g = Geom::new(frame.size());
+    let g = Geom::new(frame.size()).tinted(ctx.dial_tint(SILVER));
     let r = g.dial;
 
     draw_case(frame, &g, case);
-    frame.fill(&Path::circle(g.c, r), SILVER);
+    frame.fill(&Path::circle(g.c, r), g.tint.of(SILVER));
 
     // Outer edge: a beaded border, then a dot for every minute.
     beads(frame, g.c, r * 0.972, 150, r * 0.0062, rgba(ink, 0.55));
@@ -99,7 +99,12 @@ fn draw_chapter_ring(frame: &mut Frame, g: &Geom, ink: Color) {
     let mid = (inner + outer) / 2.0;
     frame.fill(
         &Path::circle(g.c, outer),
-        metal_fill(g.c, outer, [SATIN_LIGHT, SATIN_DARK, SATIN_LIGHT], false),
+        metal_fill(
+            g.c,
+            outer,
+            [SATIN_LIGHT, SATIN_DARK, SATIN_LIGHT].map(|c| g.tint.of(c)),
+            false,
+        ),
     );
     // Graining: faint concentric cuts.
     for k in 0..14 {
@@ -130,9 +135,12 @@ fn draw_hobnail(frame: &mut Frame, g: &Geom) {
     let r = g.dial;
     let field = r * CENTRE_R;
     let pitch = r * 0.027;
-    frame.fill(&Path::circle(g.c, r * RING_INNER), ENGRAVED);
-    frame.fill(&Path::circle(g.c, field), ENGRAVED);
-    let (light, dark) = (rgba(Color::WHITE, 0.60), rgba(Color::BLACK, 0.085));
+    frame.fill(&Path::circle(g.c, r * RING_INNER), g.tint.of(ENGRAVED));
+    frame.fill(&Path::circle(g.c, field), g.tint.of(ENGRAVED));
+    let (light, dark) = (
+        rgba(Color::WHITE, g.tint.sheen(0.60)),
+        rgba(Color::BLACK, 0.085),
+    );
     hatch(
         frame,
         g.c,
@@ -162,13 +170,13 @@ fn draw_hobnail(frame: &mut Frame, g: &Geom) {
         pitch,
         0.22,
         pitch * 0.16,
-        rgba(Color::WHITE, 0.40),
+        rgba(Color::WHITE, g.tint.sheen(0.40)),
     );
     // A plain fillet and a beaded border tidy the edge of the pattern.
     frame.stroke(
         &Path::circle(g.c, (field + r * RING_INNER) / 2.0),
         Stroke::default()
-            .with_color(SATIN_LIGHT)
+            .with_color(g.tint.of(SATIN_LIGHT))
             .with_width(r * RING_INNER - field + r * 0.012),
     );
     beads(
@@ -177,7 +185,7 @@ fn draw_hobnail(frame: &mut Frame, g: &Geom) {
         (field + r * RING_INNER) / 2.0,
         110,
         r * 0.0065,
-        rgba(INK, 0.6),
+        rgba(g.tint.ink(INK), 0.6),
     );
 }
 
@@ -199,7 +207,7 @@ fn draw_plaque(frame: &mut Frame, g: &Geom, ink: Color) {
         }
         b.close();
     });
-    frame.fill(&banner, SATIN_LIGHT);
+    frame.fill(&banner, g.tint.of(SATIN_LIGHT));
     frame.stroke(
         &banner,
         Stroke::default()
@@ -220,14 +228,21 @@ fn draw_plaque(frame: &mut Frame, g: &Geom, ink: Color) {
 fn draw_day_night(frame: &mut Frame, g: &Geom, is_day: bool, case: Metal) {
     let r = g.dial;
     let c = g.at(DAY_NIGHT_X, DAY_NIGHT_Y);
-    frame.fill(&Path::circle(c, r * 0.118), SATIN_LIGHT);
+    frame.fill(&Path::circle(c, r * 0.118), g.tint.of(SATIN_LIGHT));
     frame.stroke(
         &Path::circle(c, r * 0.118),
         Stroke::default()
-            .with_color(rgba(INK, 0.6))
+            .with_color(rgba(g.tint.ink(INK), 0.6))
             .with_width(r * 0.0035),
     );
-    beads(frame, c, r * 0.098, 28, r * 0.0055, rgba(INK, 0.6));
+    beads(
+        frame,
+        c,
+        r * 0.098,
+        28,
+        r * 0.0055,
+        rgba(g.tint.ink(INK), 0.6),
+    );
     day_night_aperture(frame, c, r * 0.072, is_day, case.mid);
 }
 
@@ -237,7 +252,7 @@ fn draw_seconds_dial(frame: &mut Frame, g: &Geom, ink: Color) {
     let r = g.dial;
     let c = g.at(SECONDS_X, SECONDS_Y);
     let s = r * SECONDS_R;
-    frame.fill(&Path::circle(c, s), ENGRAVED);
+    frame.fill(&Path::circle(c, s), g.tint.of(ENGRAVED));
 
     // Basket weave: squares hatched alternately across and down.
     let cell = s * 0.20;
@@ -264,7 +279,7 @@ fn draw_seconds_dial(frame: &mut Frame, g: &Geom, ink: Color) {
                     )
                 };
                 let shade = if across {
-                    rgba(Color::WHITE, 0.60)
+                    rgba(Color::WHITE, g.tint.sheen(0.60))
                 } else {
                     rgba(Color::BLACK, 0.13)
                 };
@@ -280,7 +295,7 @@ fn draw_seconds_dial(frame: &mut Frame, g: &Geom, ink: Color) {
     frame.stroke(
         &Path::circle(c, s * 0.86),
         Stroke::default()
-            .with_color(SATIN_LIGHT)
+            .with_color(g.tint.of(SATIN_LIGHT))
             .with_width(s * 0.28),
     );
     let thin = Stroke::default()

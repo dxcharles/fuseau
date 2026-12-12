@@ -31,6 +31,7 @@ fn scene() -> App {
             case: None,
             hands: None,
             lettering: None,
+            dial: None,
             date: false,
         })
         .collect();
@@ -96,6 +97,26 @@ fn watch_gallery() {
         closeup.watches.truncate(2);
         render(&closeup, 1500, 640)
             .save_png(path.with_file_name("detail.png"))
+            .unwrap();
+        // Three faces in other dial colours, one with other hands.
+        let mut dials = scene();
+        dials.settings.size = WatchSize::Large;
+        dials.settings.watches.truncate(2);
+        dials.settings.home_face = Some(FaceKind::Opaline.id().into());
+        dials.settings.home_dial = Some("salmon".into());
+        let looks = [
+            (FaceKind::Guilloche, "black", Some("rose-gold")),
+            (FaceKind::Bauhaus, "champagne", None),
+        ];
+        for (w, (face, dial, hands)) in dials.settings.watches.iter_mut().zip(looks) {
+            w.face = Some(face.id().into());
+            w.dial = Some(dial.into());
+            w.hands = hands.map(Into::into);
+            w.date = true;
+        }
+        dials.rebuild();
+        render(&dials, 1500, 640)
+            .save_png(path.with_file_name("dials.png"))
             .unwrap();
         return;
     }

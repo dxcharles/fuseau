@@ -22,11 +22,18 @@ const SECONDS_R: f32 = 0.21;
 pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     let print = ctx.print(PRINT);
     let case = ctx.case_metal(YELLOW_GOLD);
-    let g = Geom::new(frame.size());
+    let g = Geom::new(frame.size()).tinted(ctx.dial_tint(OPALINE_CENTER));
     let r = g.dial;
 
     draw_case(frame, &g, case);
-    radial_disc(frame, g.c, r, OPALINE_EDGE, OPALINE_CENTER);
+    radial_disc(
+        frame,
+        g.c,
+        r,
+        g.tint.of(OPALINE_EDGE),
+        g.tint.of(OPALINE_CENTER),
+    );
+    sunburst(frame, g.c, r, &g.tint);
     inner_shadow(frame, g.c, r, r * 0.008, 0.10);
 
     // Printed minute track: fine ticks between two rings.
@@ -88,7 +95,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
 
     let sc = g.at(0.0, SECONDS_Y);
     let s = r * SECONDS_R;
-    sunk_subdial(frame, sc, s, r, SUB_BASE, rgba(print, 0.5));
+    sunk_subdial(frame, sc, s, r, g.tint.of(SUB_BASE), rgba(print, 0.5));
     seconds_scale(frame, sc, s, print);
 }
 

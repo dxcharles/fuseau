@@ -18,11 +18,18 @@ const ENAMEL_EDGE: Color = rgb(0xEC, 0xE7, 0xDB);
 pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     let ink = ctx.print(INK);
     let case = ctx.case_metal(ROSE_GOLD);
-    let g = Geom::new(frame.size());
+    let g = Geom::new(frame.size()).tinted(ctx.dial_tint(ENAMEL_CENTER));
     let r = g.dial;
 
     draw_case(frame, &g, case);
-    radial_disc(frame, g.c, r, ENAMEL_EDGE, ENAMEL_CENTER);
+    radial_disc(
+        frame,
+        g.c,
+        r,
+        g.tint.of(ENAMEL_EDGE),
+        g.tint.of(ENAMEL_CENTER),
+    );
+    sunburst(frame, g.c, r, &g.tint);
     inner_shadow(frame, g.c, r, r * 0.008, 0.10);
 
     draw_minute_track(frame, &g, ink);

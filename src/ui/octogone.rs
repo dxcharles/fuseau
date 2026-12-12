@@ -35,14 +35,15 @@ fn octagon(center: Point, radius: f32) -> Path {
 pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     let print = ctx.print(PRINT);
     let case = ctx.case_metal(STEEL);
-    let g = Geom::new(frame.size());
+    let g = Geom::new(frame.size()).tinted(ctx.dial_tint(BLUE_CENTER));
     let r = g.dial * OPENING;
 
     draw_case(frame, &g, case);
     draw_bezel(frame, &g, case);
 
     // Dial: the embossed centre inside a plain flange for the minutes.
-    radial_disc(frame, g.c, r, BLUE_EDGE, BLUE_CENTER);
+    radial_disc(frame, g.c, r, g.tint.of(BLUE_EDGE), g.tint.of(BLUE_CENTER));
+    sunburst(frame, g.c, r, &g.tint);
     let field = r * 0.90;
     let pitch = r * 0.082;
     for direction in [0.0, FRAC_PI_2] {
@@ -70,7 +71,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     frame.stroke(
         &Path::circle(g.c, (field + r) / 2.0),
         Stroke::default()
-            .with_color(FLANGE)
+            .with_color(g.tint.of(FLANGE))
             .with_width(r - field + r * 0.01),
     );
     for i in 0..60 {

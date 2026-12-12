@@ -15,7 +15,7 @@ use crate::time::Reading;
 use std::time::Instant;
 
 use super::common::{
-    BLACK_STEEL, BLUED_LIGHT, BLUED_STEEL, PLATINUM, ROSE_GOLD, YELLOW_GOLD, draw_cap,
+    BLACK_STEEL, BLUED_LIGHT, BLUED_STEEL, PLATINUM, ROSE_GOLD, Tint, YELLOW_GOLD, draw_cap,
     draw_metal_cap, lerp,
 };
 use super::{
@@ -62,6 +62,12 @@ impl FaceKind {
         FaceKind::Aviateur,
         FaceKind::Grande,
     ];
+
+    /// The face's dial can be given another colour. Nuit's aventurine
+    /// glass is the face.
+    pub fn dial_colors(self) -> bool {
+        self != FaceKind::Nuit
+    }
 
     /// The face has a date window the user can show or hide.
     pub fn optional_date(self) -> bool {
@@ -259,6 +265,80 @@ impl Finish {
     }
 }
 
+/// The colour of a watch's dial, among those fine watches are made in:
+/// white, silvered, a tone to match a gold or rose-gold case, or black.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum DialColor {
+    /// As the face was designed.
+    #[default]
+    Original,
+    White,
+    Silver,
+    Champagne,
+    Salmon,
+    Black,
+}
+
+impl DialColor {
+    pub const ALL: [DialColor; 6] = [
+        DialColor::Original,
+        DialColor::White,
+        DialColor::Silver,
+        DialColor::Champagne,
+        DialColor::Salmon,
+        DialColor::Black,
+    ];
+
+    /// Stable id stored in settings.
+    pub fn id(self) -> &'static str {
+        match self {
+            DialColor::Original => "original",
+            DialColor::White => "white",
+            DialColor::Silver => "silver",
+            DialColor::Champagne => "champagne",
+            DialColor::Salmon => "salmon",
+            DialColor::Black => "black",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|d| d.id() == id)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            DialColor::Original => "Original",
+            DialColor::White => "White",
+            DialColor::Silver => "Silver",
+            DialColor::Champagne => "Champagne",
+            DialColor::Salmon => "Salmon",
+            DialColor::Black => "Black",
+        }
+    }
+
+    /// None: leave the face its own.
+    pub fn color(self) -> Option<Color> {
+        let rgb = |r: u8, g: u8, b: u8| Color::from_rgb8(r, g, b);
+        match self {
+            DialColor::Original => None,
+            DialColor::White => Some(rgb(0xFA, 0xF8, 0xF2)),
+            DialColor::Silver => Some(rgb(0xDC, 0xDD, 0xD9)),
+            DialColor::Champagne => Some(rgb(0xE4, 0xD3, 0xA8)),
+            DialColor::Salmon => Some(rgb(0xE4, 0xB6, 0x9E)),
+            DialColor::Black => Some(rgb(0x1A, 0x1B, 0x1E)),
+        }
+    }
+
+    /// The dial is brushed metal, with a sunray sheen. White and black
+    /// are lacquer or enamel, and have none.
+    pub fn sunray(self) -> bool {
+        !matches!(
+            self,
+            DialColor::Original | DialColor::White | DialColor::Black
+        )
+    }
+}
+
 /// Everything a face can show at one instant.
 pub struct Context<'a> {
     /// The user's choice of case metal; None keeps the face's own.
@@ -267,6 +347,8 @@ pub struct Context<'a> {
     pub hands: Finish,
     /// The user's choice of finish for numerals, tracks and printed text.
     pub lettering: Finish,
+    /// The user's choice of dial colour.
+    pub dial: DialColor,
     /// Show the date window on faces where it is optional.
     pub date: bool,
     pub reading: &'a Reading,
@@ -319,10 +401,17 @@ impl Context<'_> {
         }
     }
 
+    /// Recolours the dial, given the main tone the face was designed in.
+    pub fn dial_tint(&self, designed: Color) -> Tint {
+        Tint::new(self.dial.color(), self.dial.sunray(), designed)
+    }
+
     /// The colour of lettering, given the one the face was designed in.
-    /// A chosen finish is lightened on a dark dial and deepened on a light
-    /// one, as gilt print would be to stay legible.
+    /// It follows the dial: pale on a dark one, dark on a light one. A
+    /// chosen finish is lightened or deepened the same way, as gilt print
+    /// would be to stay legible.
     pub fn print(&self, designed: Color) -> Color {
+        let designed = self.dial_tint(designed).ink(designed);
         let Some(m) = self.lettering.metal() else {
             return designed;
         };

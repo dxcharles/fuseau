@@ -18,7 +18,7 @@ use crate::geo::{self, City, Hit};
 use crate::movement::{Escapement, hand_angles};
 use crate::settings::{MIN_OPACITY, Settings, WatchConfig, WatchSize};
 use crate::time::{Reading, SmoothClock};
-use crate::ui::face::{CaseMetal, Context, FaceKind, Finish, Metal, WatchFace};
+use crate::ui::face::{CaseMetal, Context, DialColor, FaceKind, Finish, Metal, WatchFace};
 use crate::ui::fonts;
 use crate::ui::theme::{Palette, ThemeKind};
 const TOAST_DURATION: Duration = Duration::from_secs(8);
@@ -111,6 +111,7 @@ struct Watch {
     case: CaseMetal,
     hands: Finish,
     lettering: Finish,
+    dial_color: DialColor,
     /// Show the date window where the face makes it optional.
     date: bool,
     /// South of the equator the moon waxes from the left.
@@ -140,6 +141,7 @@ impl Watch {
             case: CaseMetal::Original,
             hands: Finish::Original,
             lettering: Finish::Original,
+            dial_color: DialColor::Original,
             date: false,
             southern,
             reading,
@@ -241,6 +243,8 @@ pub enum Message {
     SetWatchHands(Option<u64>, Finish),
     /// Set the finish of one watch's dial lettering (None: the home watch).
     SetWatchLettering(Option<u64>, Finish),
+    /// Set one watch's dial colour (None: the home watch).
+    SetWatchDial(Option<u64>, DialColor),
     /// Show or hide one watch's optional date window (None: the home watch).
     SetWatchDate(Option<u64>, bool),
     /// Set one watch's face (None: the home watch).
@@ -339,6 +343,7 @@ impl App {
             case,
             hands: finish(settings.home_hands.as_deref()),
             lettering: lettering(settings.home_lettering.as_deref()),
+            dial_color: dial_color(settings.home_dial.as_deref()),
             date: settings.home_date,
             ..Watch::new(None, title, tz, face, southern, now, local_tz)
         }
@@ -384,6 +389,7 @@ impl App {
                     case: Self::resolve_case(&self.settings, w.case.as_deref()),
                     hands: finish(w.hands.as_deref()),
                     lettering: lettering(w.lettering.as_deref()),
+                    dial_color: dial_color(w.dial.as_deref()),
                     date: w.date,
                     ..Watch::new(
                         Some(w.id),
@@ -692,6 +698,20 @@ impl App {
                 self.persist();
                 self.rebuild();
             }
+            Message::SetWatchDial(id, dial) => {
+                self.touch();
+                let dial = Some(dial.id().to_string());
+                match id {
+                    None => self.settings.home_dial = dial,
+                    Some(id) => {
+                        if let Some(w) = self.settings.watches.iter_mut().find(|w| w.id == id) {
+                            w.dial = dial;
+                        }
+                    }
+                }
+                self.persist();
+                self.rebuild();
+            }
             Message::SetWatchDate(id, date) => {
                 self.touch();
                 match id {
@@ -746,6 +766,7 @@ impl App {
                     case: None,
                     hands: None,
                     lettering: None,
+                    dial: None,
                     date: false,
                 });
                 self.toast = Some(Toast {
@@ -997,6 +1018,38 @@ impl App {
         ]
         .spacing(4)
         .align_x(Right);
+        // Offered on every face whose dial is not itself the design.
+        let pickers = if w.face.dial_colors() {
+            pickers.push(swatches(
+                p,
+                "Dial",
+                &DialColor::ALL,
+                |d| {
+                    let metal = d.color().map(|c| Metal {
+                        light: Color {
+                            r: c.r + (1.0 - c.r) * 0.35,
+                            g: c.g + (1.0 - c.g) * 0.35,
+                            b: c.b + (1.0 - c.b) * 0.35,
+                            a: 1.0,
+                        },
+                        mid: c,
+                        dark: Color {
+                            r: c.r * 0.6,
+                            g: c.g * 0.6,
+                            b: c.b * 0.6,
+                            a: 1.0,
+                        },
+                        bezel: c,
+                    });
+                    (d.name(), metal)
+                },
+                Some(w.dial_color),
+                move |d| Message::SetWatchDial(id, d),
+                Look::OnWatch,
+            ))
+        } else {
+            pickers
+        };
         // Offered only on faces where the date window is optional.
         let pickers = if w.face.optional_date() {
             pickers.push(switch(
@@ -1119,6 +1172,7 @@ impl App {
             case: w.case.metal(),
             hands: w.hands,
             lettering: w.lettering,
+            dial: w.dial_color,
             date: w.date,
             reading: r,
             angles: hand_angles(r.hour, r.minute, r.seconds, esc),
@@ -1496,6 +1550,12 @@ fn switch<'a>(p: Palette, label: &'a str, on: bool, on_press: Message) -> Elemen
 /// face's own.
 fn finish(id: Option<&str>) -> Finish {
     id.and_then(Finish::from_id).unwrap_or_default()
+}
+
+/// A watch's dial colour from its stored id; unknown or absent keeps the
+/// face's own.
+fn dial_color(id: Option<&str>) -> DialColor {
+    id.and_then(DialColor::from_id).unwrap_or_default()
 }
 
 /// As `finish`, among those offered for lettering.

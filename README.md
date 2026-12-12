@@ -34,7 +34,7 @@ The first build downloads dependencies. City search and timekeeping run offline.
 - The first watch follows the system time zone. Hover over it to choose a home city or switch back to **Use system**. Day labels always compare with the computer’s local date.
 - Click a watch’s city name to give it another city and time zone. The watch keeps its place and its look.
 - Drag a watch to reorder it. Escape cancels a drag. After removing a watch, choose **Undo** to restore it.
-- Rest the pointer on a watch to set its face, case metal, and the finish of its hands and lettering. The controls appear after a moment and put themselves away when left idle. Guilloché also offers a date window. **Face for all** and **Case for all** clear the corresponding individual choices.
+- Rest the pointer on a watch to set its face, case metal, dial colour, and the finish of its hands and lettering. Dials come in white, silver, champagne, salmon or black; the lettering turns pale or dark to suit. Hands can be blued steel, black, gold or rose gold. The controls appear after a moment and put themselves away when left idle. Guilloché also offers a date window. **Face for all** and **Case for all** clear the corresponding individual choices.
 - Choose one of six window themes and three sizes. The opacity slider appears when the renderer reports transparency support.
 
 ## The collection
@@ -53,6 +53,10 @@ The first build downloads dependencies. City search and timekeeping run offline.
 | Opaline | Applied markers and faceted gold hands |
 | Aviateur | Luminous numerals, date and an eight-day reserve |
 | Plongeur | Minute bezel and luminous markers |
+
+Each watch can also take another dial colour and other hands.
+
+![Opaline with a salmon dial, Guilloché in black with rose-gold hands and a date, and Bauhaus in champagne](docs/dials.png)
 
 ## Settings and limitations
 
@@ -74,7 +78,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --all-targets
 ```
 
-The tests render all ten faces with the software renderer. To deliberately replace the two screenshots, set `FUSEAU_UPDATE_SNAPSHOTS=1` for one run of `cargo test --locked watch_gallery`. Inspect both images and rerun without the variable. Use `FUSEAU_CONFIG_DIR` to isolate manual previews and `FUSEAU_START` to start at a chosen RFC 3339 instant.
+The tests render all ten faces with the software renderer. To deliberately replace the three screenshots, set `FUSEAU_UPDATE_SNAPSHOTS=1` for one run of `cargo test --locked watch_gallery`. Inspect the images and rerun without the variable. Use `FUSEAU_CONFIG_DIR` to isolate manual previews and `FUSEAU_START` to start at a chosen RFC 3339 instant.
 
 To render the two-second animation from the same Rust drawing code, run `cargo test --locked render_tourbillon -- --ignored`. The animation contains 48 frames and is stored as an animated PNG.
 

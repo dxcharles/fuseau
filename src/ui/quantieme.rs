@@ -40,11 +40,18 @@ fn reserve_angle(fraction: f32) -> f32 {
 
 pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     let case = ctx.case_metal(ROSE_GOLD);
-    let g = Geom::new(frame.size());
+    let g = Geom::new(frame.size()).tinted(ctx.dial_tint(SILVER_CENTER));
     let r = g.dial;
 
     draw_case(frame, &g, case);
-    radial_disc(frame, g.c, r, SILVER_EDGE, SILVER_CENTER);
+    radial_disc(
+        frame,
+        g.c,
+        r,
+        g.tint.of(SILVER_EDGE),
+        g.tint.of(SILVER_CENTER),
+    );
+    sunburst(frame, g.c, r, &g.tint);
     inner_shadow(frame, g.c, r, r * 0.008, 0.10);
 
     draw_time_dial(frame, &g, case, ctx.print(PRINT));
@@ -63,7 +70,7 @@ fn draw_time_dial(frame: &mut Frame, g: &Geom, case: Metal, print: Color) {
     let r = g.dial;
     let c = g.at(0.0, TIME_Y);
     let t = r * TIME_R;
-    frame.fill(&Path::circle(c, t), TIME_DIAL);
+    frame.fill(&Path::circle(c, t), g.tint.of(TIME_DIAL));
     inner_shadow(frame, c, t, r * 0.005, 0.10);
     let thin = Stroke::default()
         .with_color(rgba(print, 0.8))
@@ -110,7 +117,14 @@ fn draw_time_dial(frame: &mut Frame, g: &Geom, case: Metal, print: Color) {
 
     let sc = g.at(0.0, SECONDS_Y);
     let s = r * SECONDS_R;
-    sunk_subdial(frame, sc, s, r, rgb(0xDD, 0xDA, 0xD2), rgba(print, 0.5));
+    sunk_subdial(
+        frame,
+        sc,
+        s,
+        r,
+        g.tint.of(rgb(0xDD, 0xDA, 0xD2)),
+        rgba(print, 0.5),
+    );
     seconds_scale(frame, sc, s, print);
 }
 

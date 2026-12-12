@@ -52,14 +52,15 @@ fn date_angle(day: u8) -> f32 {
 pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     let (blued, glint) = (ctx.hand_color(BLUED), ctx.hand_glint());
     let ink = ctx.print(INK);
-    let g = Geom::new(frame.size());
+    let g = Geom::new(frame.size()).tinted(ctx.dial_tint(SILVER_MID));
     let r = g.dial;
 
     let case = ctx.case_metal(WHITE_GOLD);
     draw_case(frame, &g, case);
 
     // Chapter ring, then the engine-turned centre.
-    radial_disc(frame, g.c, r, SILVER_EDGE, SILVER_MID);
+    radial_disc(frame, g.c, r, g.tint.of(SILVER_EDGE), g.tint.of(SILVER_MID));
+    sunburst(frame, g.c, r, &g.tint);
     inner_shadow(frame, g.c, r, r * 0.008, 0.12);
     draw_guilloche(frame, &g);
     draw_railway_track(frame, &g, ink);
@@ -85,8 +86,8 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     let cal = &ctx.calendar;
     let day_sub = g.at(-SUB_X, 0.0);
     let date_sub = g.at(SUB_X, 0.0);
-    draw_subdial_base(frame, day_sub, r * SUB_R, r);
-    draw_subdial_base(frame, date_sub, r * SUB_R, r);
+    draw_subdial_base(frame, day_sub, r * SUB_R, r, g.tint);
+    draw_subdial_base(frame, date_sub, r * SUB_R, r, g.tint);
     draw_weekday_scale(frame, day_sub, r * SUB_R, ink);
     draw_date_scale(frame, date_sub, r * SUB_R, ink);
     sub_window(frame, day_sub, r * SUB_R, MONTHS[cal.month as usize - 1]);
@@ -130,7 +131,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
 fn draw_guilloche(frame: &mut Frame, g: &Geom) {
     let r = g.dial;
     let outer = r * GUILLOCHE_R;
-    frame.fill(&Path::circle(g.c, outer), rgb(0xE6, 0xE7, 0xE3));
+    frame.fill(&Path::circle(g.c, outer), g.tint.of(rgb(0xE6, 0xE7, 0xE3)));
     const LINES: usize = 220;
     const SEGMENTS: usize = 28;
     for i in 0..LINES {
@@ -159,7 +160,7 @@ fn draw_guilloche(frame: &mut Frame, g: &Geom) {
     frame.stroke(
         &Path::circle(g.c, outer),
         Stroke::default()
-            .with_color(rgba(INK, 0.45))
+            .with_color(rgba(g.tint.ink(INK), 0.45))
             .with_width(r * 0.004),
     );
 }
@@ -204,8 +205,8 @@ fn draw_roman_numerals(frame: &mut Frame, g: &Geom, ink: Color) {
 }
 
 /// Recessed subdial with circular "azurage" graining.
-fn draw_subdial_base(frame: &mut Frame, c: Point, s: f32, r: f32) {
-    frame.fill(&Path::circle(c, s), SUB_SILVER);
+fn draw_subdial_base(frame: &mut Frame, c: Point, s: f32, r: f32, tint: Tint) {
+    frame.fill(&Path::circle(c, s), tint.of(SUB_SILVER));
     let rings = (s / (r * 0.008)) as usize;
     for k in 1..rings {
         frame.stroke(
@@ -219,7 +220,7 @@ fn draw_subdial_base(frame: &mut Frame, c: Point, s: f32, r: f32) {
     frame.stroke(
         &Path::circle(c, s),
         Stroke::default()
-            .with_color(rgba(INK, 0.5))
+            .with_color(rgba(tint.ink(INK), 0.5))
             .with_width(r * 0.004),
     );
 }
@@ -299,12 +300,12 @@ fn draw_moon_phase(frame: &mut Frame, g: &Geom, ctx: &Context) {
     let base = Point::new(plaque.x, plaque.y + r * 0.04);
 
     // Flat plaque the window is cut into.
-    frame.fill(&Path::circle(plaque, r * MOON_R), SILVER_FLAT);
+    frame.fill(&Path::circle(plaque, r * MOON_R), g.tint.of(SILVER_FLAT));
     inner_shadow(frame, plaque, r * MOON_R, r * 0.005, 0.10);
     frame.stroke(
         &Path::circle(plaque, r * MOON_R),
         Stroke::default()
-            .with_color(rgba(INK, 0.5))
+            .with_color(rgba(g.tint.ink(INK), 0.5))
             .with_width(r * 0.004),
     );
 
@@ -395,10 +396,13 @@ fn draw_moon_phase(frame: &mut Frame, g: &Geom, ctx: &Context) {
             });
             b.close();
         }),
-        SILVER_FLAT,
+        g.tint.of(SILVER_FLAT),
     );
     for x in [base.x - rm, base.x + rm] {
-        frame.fill(&Path::circle(Point::new(x, base.y), hump), SILVER_FLAT);
+        frame.fill(
+            &Path::circle(Point::new(x, base.y), hump),
+            g.tint.of(SILVER_FLAT),
+        );
     }
 
     let outline = Path::new(|b| {
@@ -428,7 +432,7 @@ fn draw_moon_phase(frame: &mut Frame, g: &Geom, ctx: &Context) {
     frame.stroke(
         &outline,
         Stroke::default()
-            .with_color(rgba(INK, 0.55))
+            .with_color(rgba(g.tint.ink(INK), 0.55))
             .with_width(r * 0.004),
     );
 
@@ -531,7 +535,9 @@ fn draw_tourbillon_aperture(frame: &mut Frame, g: &Geom, case: Metal) {
         };
         frame.stroke(
             &Path::line(polar(t, a * 1.08, ang), polar(t, a * (1.08 + len), ang)),
-            Stroke::default().with_color(INK).with_width(a * width),
+            Stroke::default()
+                .with_color(g.tint.ink(INK))
+                .with_width(a * width),
         );
     }
 

@@ -39,11 +39,12 @@ fn reserve_angle(fraction: f32) -> f32 {
 pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     let (print, lume) = (ctx.print(PRINT), ctx.print(LUME));
     let case = ctx.case_metal(STEEL);
-    let g = Geom::new(frame.size());
+    let g = Geom::new(frame.size()).tinted(ctx.dial_tint(DIAL_CENTER));
     let r = g.dial;
 
     draw_case(frame, &g, case);
-    radial_disc(frame, g.c, r, DIAL_EDGE, DIAL_CENTER);
+    radial_disc(frame, g.c, r, g.tint.of(DIAL_EDGE), g.tint.of(DIAL_CENTER));
+    sunburst(frame, g.c, r, &g.tint);
     inner_shadow(frame, g.c, r, r * 0.010, 0.30);
 
     // Minute track.
@@ -122,7 +123,14 @@ fn draw_reserve_scale(frame: &mut Frame, g: &Geom, print: Color) {
     let r = g.dial;
     let c = g.at(RESERVE_X, 0.0);
     let s = r * RESERVE_R;
-    sunk_subdial(frame, c, s, r, rgb(0x16, 0x17, 0x1A), rgba(print, 0.35));
+    sunk_subdial(
+        frame,
+        c,
+        s,
+        r,
+        g.tint.of(rgb(0x16, 0x17, 0x1A)),
+        rgba(print, 0.35),
+    );
     const DAYS: usize = 8;
     for d in 0..=DAYS {
         let a = reserve_angle(d as f32 / DAYS as f32);

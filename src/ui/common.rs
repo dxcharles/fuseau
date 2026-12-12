@@ -1,10 +1,10 @@
 //! Drawing parts shared by every face: palette, geometry, case, markers,
 //! hands, shadows.
 
-use std::f32::consts::{FRAC_PI_4, TAU};
+use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
 
 use iced::alignment::Vertical;
-use iced::widget::canvas::path::Builder;
+use iced::widget::canvas::path::{Arc, Builder};
 use iced::widget::canvas::{Fill, Frame, LineCap, LineJoin, Path, Stroke, Text, gradient};
 use iced::{Color, Font, Pixels, Point, Rectangle, Size, Vector};
 
@@ -93,6 +93,97 @@ pub const PLATINUM: Metal = Metal {
 
 // --------------------------------------------------------------- geometry
 
+/// Perceived lightness of a colour, 0 (black) to 1 (white).
+pub fn luminance(c: Color) -> f32 {
+    0.299 * c.r + 0.587 * c.g + 0.114 * c.b
+}
+
+/// Recolours a dial: maps each of the tones a face was designed in onto
+/// the colour the user chose, keeping how light or dark each tone is
+/// against the dial's main one, so shading and texture survive.
+#[derive(Debug, Clone, Copy)]
+pub struct Tint {
+    /// The chosen dial colour; None leaves the face as designed.
+    target: Option<Color>,
+    /// The chosen colour is brushed metal and takes a sunray sheen.
+    sunray: bool,
+    /// Lightness of the face's main dial tone.
+    reference: f32,
+}
+
+impl Tint {
+    pub const NONE: Tint = Tint {
+        target: None,
+        sunray: false,
+        reference: 1.0,
+    };
+
+    pub fn new(target: Option<Color>, sunray: bool, reference: Color) -> Self {
+        Self {
+            target,
+            sunray,
+            reference: luminance(reference).max(0.02),
+        }
+    }
+
+    /// Below this lightness a dial wants light lettering.
+    const DARK: f32 = 0.45;
+
+    /// A dial surface designed as `color`, in the chosen colour.
+    pub fn of(&self, color: Color) -> Color {
+        let Some(target) = self.target else {
+            return color;
+        };
+        let mut k = luminance(color) / self.reference;
+        // A black dial falls off steeply towards its edge, which no one
+        // notices; the same falloff on a light colour would look burnt.
+        if k < 1.0 && luminance(target) >= Self::DARK {
+            k = 1.0 - (1.0 - k) * 0.25;
+        }
+        let out = if k <= 1.0 {
+            Color {
+                r: target.r * k,
+                g: target.g * k,
+                b: target.b * k,
+                a: 1.0,
+            }
+        } else {
+            lerp(target, Color::WHITE, ((k - 1.0) * 1.5).min(0.9))
+        };
+        Color { a: color.a, ..out }
+    }
+
+    /// Ink designed as `color`: unchanged, unless the chosen dial is dark
+    /// where the designed one was light (or the reverse), when it swaps
+    /// between dark ink and pale print to stay legible.
+    pub fn ink(&self, color: Color) -> Color {
+        let Some(target) = self.target else {
+            return color;
+        };
+        let designed_for_dark = luminance(color) > 0.5;
+        let dark = luminance(target) < Self::DARK;
+        let ink = match (dark, designed_for_dark) {
+            (true, false) => rgb(0xEE, 0xEC, 0xE4),
+            (false, true) => INK,
+            _ => color,
+        };
+        Color { a: color.a, ..ink }
+    }
+
+    /// Strength of a white highlight laid over the dial's texture, given
+    /// the one designed. Fine engine-turned lines are far brighter against
+    /// a coloured or black dial than against silver, and at that contrast
+    /// they shimmer into moiré bands; this keeps them as faint against the
+    /// chosen colour as they were designed to be.
+    pub fn sheen(&self, alpha: f32) -> f32 {
+        let Some(target) = self.target else {
+            return alpha;
+        };
+        let headroom = (1.0 - luminance(target)).max(0.02);
+        (alpha * (1.0 - self.reference).max(0.0) / headroom).min(alpha)
+    }
+}
+
 /// Key dimensions of a watch drawn into a square of side `size`.
 #[derive(Debug, Clone, Copy)]
 pub struct Geom {
@@ -101,6 +192,8 @@ pub struct Geom {
     pub case: f32,
     /// Visible dial radius.
     pub dial: f32,
+    /// The user's choice of dial colour.
+    pub tint: Tint,
 }
 
 impl Geom {
@@ -111,7 +204,12 @@ impl Geom {
             c: Point::new(size.width / 2.0, size.height / 2.0),
             case,
             dial: case * 0.86,
+            tint: Tint::NONE,
         }
+    }
+
+    pub fn tinted(self, tint: Tint) -> Self {
+        Self { tint, ..self }
     }
 
     /// Point at `radius` from the centre, `angle` radians clockwise from 12.
@@ -159,6 +257,49 @@ pub fn radial_disc(frame: &mut Frame, center: Point, radius: f32, edge: Color, m
             &Path::circle(center, rad),
             lerp(edge, middle, (t * 1.6).min(1.0)),
         );
+    }
+}
+
+/// Sunray brushing on a metal dial: fine lines radiating from the centre
+/// catch the light along one diameter and lose it along the other, so two
+/// bright rays and two dark ones cross the dial. Only drawn when the user
+/// chose a brushed-metal dial colour.
+pub fn sunburst(frame: &mut Frame, center: Point, radius: f32, tint: &Tint) {
+    if !tint.sunray {
+        return;
+    }
+    // Each ray is a stack of ever wider wedges, so it fades from its axis.
+    const STEPS: usize = 12;
+    let mut ray = |axis: f32, color: Color, alpha: f32, spread: f32| {
+        for k in 0..STEPS {
+            let half = spread * (k + 1) as f32 / STEPS as f32;
+            // Screen angles: 0 is right, so 12 o'clock is a quarter turn back.
+            let (from, to) = (axis - half - FRAC_PI_2, axis + half - FRAC_PI_2);
+            frame.fill(
+                &Path::new(|b| {
+                    b.move_to(center);
+                    b.line_to(Point::new(
+                        center.x + radius * from.cos(),
+                        center.y + radius * from.sin(),
+                    ));
+                    b.arc(Arc {
+                        center,
+                        radius,
+                        start_angle: from.into(),
+                        end_angle: to.into(),
+                    });
+                    b.close();
+                }),
+                rgba(color, alpha / STEPS as f32),
+            );
+        }
+    };
+    // Lit from the top left: bright towards the light and away from it.
+    for axis in [-FRAC_PI_4, 3.0 * FRAC_PI_4] {
+        ray(axis, Color::WHITE, 0.34, 0.62);
+    }
+    for axis in [FRAC_PI_4, 5.0 * FRAC_PI_4] {
+        ray(axis, Color::BLACK, 0.13, 0.70);
     }
 }
 

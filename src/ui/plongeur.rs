@@ -27,13 +27,14 @@ const OPENING: f32 = 0.775;
 pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     let print = ctx.print(PRINT);
     let case = ctx.case_metal(STEEL);
-    let g = Geom::new(frame.size());
+    let g = Geom::new(frame.size()).tinted(ctx.dial_tint(DIAL_CENTER));
     let r = g.dial * OPENING;
 
     draw_case(frame, &g, case);
     draw_bezel(frame, &g, case);
 
-    radial_disc(frame, g.c, r, DIAL_EDGE, DIAL_CENTER);
+    radial_disc(frame, g.c, r, g.tint.of(DIAL_EDGE), g.tint.of(DIAL_CENTER));
+    sunburst(frame, g.c, r, &g.tint);
     inner_shadow(frame, g.c, r, r * 0.012, 0.30);
 
     for i in 0..60 {
