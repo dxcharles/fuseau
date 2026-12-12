@@ -1,6 +1,6 @@
 name: Release
 
-# Pushing a tag such as v0.1.0 builds the packages on all three platforms
+# Pushing a tag such as v0.1.27 builds the packages on all three platforms
 # and attaches them to a GitHub release for that tag.
 on:
   push:

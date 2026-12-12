@@ -30,11 +30,11 @@ Look in `target/dist`. The portable ZIP or tarball contains the binary and notic
 
 ### Publishing on GitHub
 
-Pushing a tag that matches the version in Cargo.toml, such as `v0.1.0`, runs the Release workflow. It tests, builds and packages on Windows, macOS and Linux, then creates a GitHub release for the tag with the packages and a `SHA256SUMS.txt`. These builds are unsigned, and the unsigned MSIX is left out because it cannot be installed. The macOS build is for Apple Silicon.
+Pushing a tag that matches the version in Cargo.toml, such as `v0.1.27`, runs the Release workflow. It tests, builds and packages on Windows, macOS and Linux, then creates a GitHub release for the tag with the packages and a `SHA256SUMS.txt`. These builds are unsigned, and the unsigned MSIX is left out because it cannot be installed. The macOS build is for Apple Silicon.
 
 ```sh
-git tag -a v0.1.0 -m "Fuseau 0.1.0"
-git push origin v0.1.0
+git tag -a v0.1.27 -m "Fuseau 0.1.27"
+git push origin v0.1.27
 ```
 
 To publish signed packages, build and sign them as described below and attach them to the release by hand.
