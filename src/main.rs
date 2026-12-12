@@ -17,10 +17,17 @@ fn main() -> iced::Result {
         .title(App::title)
         .theme(App::theme)
         .subscription(App::subscription)
+        // The window itself is clear: `App::view` paints the background, at
+        // the opacity the user chose, so the desktop can show through it.
+        .style(|_, theme| iced::theme::Style {
+            background_color: iced::Color::TRANSPARENT,
+            text_color: theme.palette().text,
+        })
         .antialiasing(true)
         .window(iced::window::Settings {
             size: iced::Size::new(1400.0, 900.0),
             icon: window_icon(),
+            transparent: true,
             ..Default::default()
         });
     for font in ui::fonts::BUNDLED {

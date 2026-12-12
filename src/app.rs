@@ -5,7 +5,7 @@ use iced::keyboard::{self, Key, key::Named};
 use iced::mouse;
 use iced::widget::{
     button, canvas, column, container, hover, mouse_area, opaque, overlay, pick_list, row,
-    scrollable, space, stack, text, text_input,
+    scrollable, slider, space, stack, text, text_input,
 };
 use iced::{
     Background, Border, Center, Color, Element, Fill, Right, Subscription, Task, Theme, Top, window,
@@ -16,7 +16,7 @@ use jiff::tz::TimeZone;
 use crate::complications::{self, Calendar};
 use crate::geo::{self, City, Hit};
 use crate::movement::{Escapement, hand_angles};
-use crate::settings::{Settings, WatchConfig, WatchSize};
+use crate::settings::{MIN_OPACITY, Settings, WatchConfig, WatchSize};
 use crate::time::{Reading, SmoothClock};
 use crate::ui::face::{CaseMetal, Context, FaceKind, WatchFace};
 use crate::ui::fonts;
@@ -147,6 +147,10 @@ pub enum Message {
     /// Set one watch's face (None: the home watch).
     SetWatchFace(Option<u64>, FaceKind),
     SetSize(WatchSize),
+    /// Background opacity while the slider is dragged…
+    SetOpacity(f32),
+    /// …saved once it is let go.
+    OpacityChosen,
     Undo,
     DismissToast,
 }
@@ -287,6 +291,30 @@ impl App {
 
     fn theme_kind(settings: &Settings) -> ThemeKind {
         ThemeKind::from_id(&settings.theme).unwrap_or(ThemeKind::Graphite)
+    }
+
+    /// How solid the window background is, MIN_OPACITY..=1.
+    fn opacity(&self) -> f32 {
+        // A hand-edited settings file may hold anything.
+        if self.settings.opacity.is_finite() {
+            self.settings.opacity.clamp(MIN_OPACITY, 1.0)
+        } else {
+            1.0
+        }
+    }
+
+    /// Backing for text on a see-through window, so it stays readable
+    /// whatever lies behind: the background colour, nearly solid. None
+    /// while the window is opaque.
+    fn plate(&self) -> Option<Background> {
+        let opacity = self.opacity();
+        (opacity < 1.0).then(|| {
+            Color {
+                a: 0.8 + 0.2 * opacity,
+                ..self.palette().background
+            }
+            .into()
+        })
     }
 
     fn palette(&self) -> Palette {
@@ -487,6 +515,8 @@ impl App {
                 self.settings.size = size;
                 self.persist();
             }
+            Message::SetOpacity(opacity) => self.settings.opacity = opacity,
+            Message::OpacityChosen => self.persist(),
             Message::DismissToast => self.toast = None,
         }
         Task::none()
@@ -566,6 +596,11 @@ impl App {
         )
         .placeholder("Mixed")
         .width(120);
+        let opacity = self.opacity();
+        let opacity_slider = slider(MIN_OPACITY..=1.0, opacity, Message::SetOpacity)
+            .on_release(Message::OpacityChosen)
+            .step(0.01_f32)
+            .width(90);
         let header = row![
             text("Fuseau")
                 .font(fonts::LABEL_ITALIC)
@@ -578,6 +613,8 @@ impl App {
             cases,
             text("Size:").size(13).color(p.muted),
             sizes,
+            text("Opacity:").size(13).color(p.muted),
+            opacity_slider,
             text("Theme:").size(13).color(p.muted),
             themes,
             pill(
@@ -595,6 +632,13 @@ impl App {
             std::iter::once(self.card(&self.home)).chain(self.watches.iter().map(|w| self.card(w)));
         let grid = row(cards).spacing(20).wrap();
 
+        let plate = self.plate();
+        let header = container(header)
+            .width(Fill)
+            .style(move |_| container::Style {
+                background: plate,
+                ..Default::default()
+            });
         let main = container(column![
             header,
             scrollable(container(grid).padding([4, 28]).center_x(Fill)).height(Fill),
@@ -602,7 +646,13 @@ impl App {
         .width(Fill)
         .height(Fill)
         .style(move |_| container::Style {
-            background: Some(p.background.into()),
+            background: Some(
+                Color {
+                    a: opacity,
+                    ..p.background
+                }
+                .into(),
+            ),
             ..Default::default()
         });
 
@@ -628,24 +678,36 @@ impl App {
         .width(size)
         .height(size);
 
-        let base = column![
-            face,
-            text(&w.title)
-                .size(26)
-                .font(fonts::LABEL_ITALIC)
-                .color(p.label),
-            text(format!(
-                "{:02}:{:02}  ·  {}  ·  {}",
-                r.hour,
-                r.minute,
-                day_word(r.day_delta),
-                r.utc_label()
-            ))
-            .size(13)
-            .color(p.muted),
-        ]
-        .spacing(6)
-        .align_x(Center);
+        let plate = self.plate();
+        let caption = container(
+            column![
+                text(&w.title)
+                    .size(26)
+                    .font(fonts::LABEL_ITALIC)
+                    .color(p.label),
+                text(format!(
+                    "{:02}:{:02}  ·  {}  ·  {}",
+                    r.hour,
+                    r.minute,
+                    day_word(r.day_delta),
+                    r.utc_label()
+                ))
+                .size(13)
+                .color(p.muted),
+            ]
+            .spacing(6)
+            .align_x(Center),
+        )
+        .padding([4, 14])
+        .style(move |_| container::Style {
+            background: plate,
+            border: Border {
+                radius: 12.0.into(),
+                ..Border::default()
+            },
+            ..Default::default()
+        });
+        let base = column![face, caption].spacing(2).align_x(Center);
 
         // Controls appear while the pointer is over the watch.
         let id = w.id;

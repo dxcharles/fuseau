@@ -51,6 +51,10 @@ pub struct Settings {
     /// Case metal override for the home watch.
     #[serde(default)]
     pub home_case: Option<String>,
+    /// How solid the window background is: 1 opaque, lower lets the
+    /// desktop show through around the watches.
+    #[serde(default = "default_opacity")]
+    pub opacity: f32,
 }
 
 fn version() -> u32 {
@@ -60,6 +64,13 @@ fn version() -> u32 {
 fn default_theme() -> String {
     "graphite".into()
 }
+
+fn default_opacity() -> f32 {
+    1.0
+}
+
+/// Below this the labels are lost against whatever is behind the window.
+pub const MIN_OPACITY: f32 = 0.2;
 
 fn default_case() -> String {
     "original".into()
@@ -155,6 +166,7 @@ impl Settings {
             theme: default_theme(),
             case: default_case(),
             home_case: None,
+            opacity: default_opacity(),
         }
     }
 
