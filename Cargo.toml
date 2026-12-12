@@ -13,6 +13,8 @@ jiff = { version = "1", features = ["tzdb-bundle-always"] }
 ron = "0.12.3"
 serde = { version = "1.0.230", features = ["derive"] }
 # Same wgpu as iced's renderer; used only to probe for a real GPU at startup.
+# wgpu 27 pulls in block 0.1.6 (via metal), which triggers a future-incompat
+# warning; upgrading past wgpu 27 (once iced supports it) clears it.
 wgpu = { version = "27", default-features = false }
 
 [profile.release]
