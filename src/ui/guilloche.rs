@@ -313,8 +313,7 @@ fn draw_seconds_dial(frame: &mut Frame, g: &Geom, ink: Color) {
             );
         }
     }
-    inner_shadow(frame, c, s, r * 0.005, 0.14);
-    frame.stroke(&Path::circle(c, s), thin);
+    recess_edge(frame, c, s, r, rgba(ink, 0.6));
 }
 
 pub fn draw_moving(frame: &mut Frame, ctx: &Context) {

@@ -206,22 +206,13 @@ fn draw_roman_numerals(frame: &mut Frame, g: &Geom, ink: Color) {
 
 /// Recessed subdial with circular "azurage" graining.
 fn draw_subdial_base(frame: &mut Frame, c: Point, s: f32, r: f32, tint: Tint) {
-    frame.fill(&Path::circle(c, s), tint.of(SUB_SILVER));
-    let rings = (s / (r * 0.008)) as usize;
-    for k in 1..rings {
-        frame.stroke(
-            &Path::circle(c, s * k as f32 / rings as f32),
-            Stroke::default()
-                .with_color(rgba(Color::BLACK, 0.06))
-                .with_width(r * 0.0025),
-        );
-    }
-    inner_shadow(frame, c, s, r * 0.005, 0.12);
-    frame.stroke(
-        &Path::circle(c, s),
-        Stroke::default()
-            .with_color(rgba(tint.ink(INK), 0.5))
-            .with_width(r * 0.004),
+    sunk_subdial(
+        frame,
+        c,
+        s,
+        r,
+        tint.of(SUB_SILVER),
+        rgba(tint.ink(INK), 0.5),
     );
 }
 
@@ -283,6 +274,11 @@ fn sub_window(frame: &mut Frame, c: Point, s: f32, text: &str) {
         .add_stop(1.0, rgba(Color::BLACK, 0.0))
         .into();
     frame.fill_rectangle(tl, Size::new(size.width, size.height * 0.4), shade);
+    let side: Fill = gradient::Linear::new(tl, Point::new(tl.x + size.width * 0.12, tl.y))
+        .add_stop(0.0, rgba(Color::BLACK, 0.16))
+        .add_stop(1.0, rgba(Color::BLACK, 0.0))
+        .into();
+    frame.fill_rectangle(tl, Size::new(size.width * 0.12, size.height), side);
     label(frame, text, center, s * 0.17, fonts::DIAL_ROMAN, INK);
 }
 
@@ -301,13 +297,7 @@ fn draw_moon_phase(frame: &mut Frame, g: &Geom, ctx: &Context) {
 
     // Flat plaque the window is cut into.
     frame.fill(&Path::circle(plaque, r * MOON_R), g.tint.of(SILVER_FLAT));
-    inner_shadow(frame, plaque, r * MOON_R, r * 0.005, 0.10);
-    frame.stroke(
-        &Path::circle(plaque, r * MOON_R),
-        Stroke::default()
-            .with_color(rgba(g.tint.ink(INK), 0.5))
-            .with_width(r * 0.004),
-    );
+    recess_edge(frame, plaque, r * MOON_R, r, rgba(g.tint.ink(INK), 0.5));
 
     // The moon disc: deep blue lacquer, whatever the hour.
     let (top, bottom) = (rgb(0x07, 0x0F, 0x3A), rgb(0x1F, 0x35, 0x86));

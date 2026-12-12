@@ -162,7 +162,7 @@ fn draw_reserve_scale(frame: &mut Frame, g: &Geom, print: Color) {
     frame.stroke(&red, Stroke::default().with_color(RED).with_width(s * 0.10));
     label(
         frame,
-        "8 JOURS",
+        "JOURS",
         Point::new(c.x, c.y + s * 0.62),
         s * 0.15,
         fonts::DIAL_ROMAN,

@@ -5,7 +5,7 @@ use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
 
 use iced::alignment::Vertical;
 use iced::widget::canvas::path::{Arc, Builder};
-use iced::widget::canvas::{Fill, Frame, LineCap, LineJoin, Path, Stroke, Text, gradient};
+use iced::widget::canvas::{Fill, Frame, LineCap, LineJoin, Path, Stroke, Style, Text, gradient};
 use iced::{Color, Font, Pixels, Point, Rectangle, Size, Vector};
 
 // ---------------------------------------------------------------- palette
@@ -884,10 +884,83 @@ pub fn sunk_subdial(frame: &mut Frame, c: Point, s: f32, r: f32, base: Color, ri
                 .with_width(r * 0.0025),
         );
     }
-    inner_shadow(frame, c, s, r * 0.005, 0.14);
+    recess_edge(frame, c, s, r, rim);
+}
+
+/// A gradient along the light, which falls from the top left: `stops` run
+/// from the lit side of a circle of radius `s` about `c` to its far side.
+fn across_light(c: Point, s: f32, stops: &[(f32, Color)]) -> gradient::Linear {
+    let d = s * std::f32::consts::FRAC_1_SQRT_2;
+    stops.iter().fold(
+        gradient::Linear::new(Point::new(c.x - d, c.y - d), Point::new(c.x + d, c.y + d)),
+        |g, &(at, color)| g.add_stop(at, color),
+    )
+}
+
+fn ring(frame: &mut Frame, c: Point, radius: f32, width: f32, paint: gradient::Linear) {
     frame.stroke(
-        &Path::circle(c, s),
-        Stroke::default().with_color(rim).with_width(r * 0.004),
+        &Path::circle(c, radius),
+        Stroke {
+            style: Style::Gradient(paint.into()),
+            width,
+            ..Stroke::default()
+        },
+    );
+}
+
+/// The step down into a recess of radius `s`, outlined in `rim`. The wall
+/// under the light is in shade and throws a shadow onto the floor below
+/// it; the wall across from it faces the light and shows as a bright
+/// line, where the outline all but disappears.
+pub fn recess_edge(frame: &mut Frame, c: Point, s: f32, r: f32, rim: Color) {
+    // A little light is lost all the way round, where floor meets wall.
+    inner_shadow(frame, c, s, r * 0.004, 0.06);
+    let w = r * 0.005;
+    for i in 0..6 {
+        let t = i as f32 / 6.0;
+        let shade = rgba(Color::BLACK, 0.26 * (1.0 - t) * (1.0 - t));
+        ring(
+            frame,
+            c,
+            s - w * (0.5 + 0.8 * i as f32),
+            w,
+            across_light(
+                c,
+                s,
+                &[
+                    (0.0, shade),
+                    (0.62, Color::TRANSPARENT),
+                    (1.0, Color::TRANSPARENT),
+                ],
+            ),
+        );
+    }
+    let glint = rgba(Color::WHITE, 0.55);
+    ring(
+        frame,
+        c,
+        s - r * 0.002,
+        r * 0.004,
+        across_light(
+            c,
+            s,
+            &[
+                (0.0, Color::TRANSPARENT),
+                (0.5, Color::TRANSPARENT),
+                (1.0, glint),
+            ],
+        ),
+    );
+    ring(
+        frame,
+        c,
+        s,
+        r * 0.004,
+        across_light(
+            c,
+            s,
+            &[(0.0, rim), (0.5, rim), (1.0, rgba(rim, rim.a * 0.3))],
+        ),
     );
 }
 
@@ -946,6 +1019,14 @@ pub fn day_night_aperture(frame: &mut Frame, c: Point, rad: f32, is_day: bool, r
         .add_stop(0.0, top)
         .add_stop(1.0, bottom)
         .into();
+    // The applied ring stands proud of the dial and shades it.
+    let rim_w = rad * 0.16;
+    frame.stroke(
+        &Path::circle(Point::new(c.x + rad * 0.05, c.y + rad * 0.07), rad),
+        Stroke::default()
+            .with_color(rgba(Color::BLACK, 0.22))
+            .with_width(rim_w),
+    );
     frame.fill(&Path::circle(c, rad), sky);
 
     if is_day {
@@ -963,7 +1044,8 @@ pub fn day_night_aperture(frame: &mut Frame, c: Point, rad: f32, is_day: bool, r
                 Point::new(moon.x + rad * 0.2, moon.y - rad * 0.12),
                 rad * 0.36,
             ),
-            top,
+            // The sky itself, so that only a crescent is left.
+            sky,
         );
         for (dx, dy, s) in [(0.45, -0.35, 0.10), (0.30, 0.40, 0.07), (-0.55, 0.30, 0.06)] {
             frame.fill(
@@ -976,23 +1058,45 @@ pub fn day_night_aperture(frame: &mut Frame, c: Point, rad: f32, is_day: bool, r
             );
         }
     }
-    let rim_w = rad * 0.16;
-    frame.stroke(
-        &Path::circle(c, rad),
-        Stroke::default().with_color(rim).with_width(rim_w),
+    // The disc lies below the dial: the ring shades it under the light.
+    let inner = rad - rim_w / 2.0;
+    let w = rim_w * 0.4;
+    for i in 0..6 {
+        let t = i as f32 / 6.0;
+        let shade = rgba(Color::BLACK, 0.50 * (1.0 - t) * (1.0 - t));
+        ring(
+            frame,
+            c,
+            inner - w * (0.5 + 0.8 * i as f32),
+            w,
+            across_light(
+                c,
+                inner,
+                &[
+                    (0.0, shade),
+                    (0.7, Color::TRANSPARENT),
+                    (1.0, Color::TRANSPARENT),
+                ],
+            ),
+        );
+    }
+    // A polished ring: bright towards the light, dark away from it, and
+    // the other way round on the wall of its opening.
+    let (light, dark) = (lerp(rim, Color::WHITE, 0.45), lerp(rim, Color::BLACK, 0.35));
+    let outer = rad + rim_w / 2.0;
+    ring(
+        frame,
+        c,
+        rad,
+        rim_w,
+        across_light(c, outer, &[(0.0, light), (0.5, rim), (1.0, dark)]),
     );
-    frame.stroke(
-        &Path::new(|b| {
-            b.arc(iced::widget::canvas::path::Arc {
-                center: c,
-                radius: rad - rim_w,
-                start_angle: (TAU * 0.55).into(),
-                end_angle: (TAU * 0.95).into(),
-            })
-        }),
-        Stroke::default()
-            .with_color(rgba(Color::BLACK, 0.25))
-            .with_width(rim_w * 0.83),
+    ring(
+        frame,
+        c,
+        inner + rim_w * 0.12,
+        rim_w * 0.24,
+        across_light(c, inner, &[(0.0, dark), (0.5, rim), (1.0, light)]),
     );
 }
 

@@ -72,11 +72,10 @@ fn draw_time_dial(frame: &mut Frame, g: &Geom, case: Metal, print: Color) {
     let c = g.at(0.0, TIME_Y);
     let t = r * TIME_R;
     frame.fill(&Path::circle(c, t), g.tint.of(TIME_DIAL));
-    inner_shadow(frame, c, t, r * 0.005, 0.10);
+    recess_edge(frame, c, t, r, rgba(print, 0.8));
     let thin = Stroke::default()
         .with_color(rgba(print, 0.8))
         .with_width(r * 0.0035);
-    frame.stroke(&Path::circle(c, t), thin);
 
     // Railway minute track.
     let (inner, outer) = (t * 0.90, t * 0.96);
