@@ -2,6 +2,10 @@
 
 A mechanical world clock for Windows, macOS and Linux, written in Rust with iced. Each dial is drawn in code. The seconds hand ticks eight times a second, with a small recoil as the escapement settles.
 
+I **vibe-coded Fuseau with Claude** as a personal experiment in AI-generated software. I described how the watches should look and move, and Claude wrote the original code. I later used OpenAI Codex to review the code, fix bugs, and prepare the documentation.
+
+**Project status** — I consider Fuseau complete. I’m sharing it as is, with no plans for further development.
+
 ![Ten Fuseau watches showing local times from Seattle to Sydney](docs/gallery.png)
 
 ## Inside the Grande Complication
@@ -59,9 +63,7 @@ Preferences live in `settings.ron` in the platform configuration directory. If F
 
 The moon phase and power reserves are simulations. Daytime runs from 06:00 to 18:00 local time. Changes to the system zone are checked about once a minute while running. Graphics support varies by driver and compositor. Try `ICED_BACKEND=tiny-skia` for software rendering. It uses a solid background.
 
-## Development
-
-Fuseau is an experimental personal project built with AI coding agents under human direction. The original implementation was generated with Claude. Maintenance is best effort. Reports are most useful with an OS version, renderer and steps to reproduce.
+## Running the tests and rendering the gallery
 
 ```sh
 cargo fmt --all --check
@@ -73,13 +75,7 @@ The tests render all ten faces with the software renderer. To deliberately repla
 
 To render the two-second animation from the same Rust drawing code, run `cargo test --locked render_tourbillon -- --ignored`. The animation contains 48 frames and is stored as an animated PNG.
 
-## Roadmap
-
-- Verify desktop behavior on macOS and Linux, including sleep, wake and display scaling.
-- Refine the face picker with live previews and measure battery use during animation.
-- Provide signed installers after platform verification.
-
-See the [release guide](docs/release.md) for packages, signing and platform checks. The [design plan](PLAN.md) includes future work.
+See the [release guide](docs/release.md) for instructions on packaging and testing your own build.
 
 ## Credits and license
 
