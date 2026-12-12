@@ -12,6 +12,7 @@ use crate::complications::{Calendar, Tourbillon};
 use crate::movement::HandAngles;
 use crate::time::Reading;
 
+use super::common::{Metal, PLATINUM, ROSE_GOLD, YELLOW_GOLD};
 use super::{
     aviateur, bauhaus, email, grand, guilloche, nuit, octogone, opaline, plongeur, quantieme,
 };
@@ -120,8 +121,69 @@ impl std::fmt::Display for FaceKind {
     }
 }
 
+/// The metal of the case and of the dial furniture made to match it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CaseMetal {
+    /// Each face in the metal it was designed in.
+    Original,
+    Platinum,
+    Gold,
+    RoseGold,
+}
+
+impl CaseMetal {
+    pub const ALL: [CaseMetal; 4] = [
+        CaseMetal::Original,
+        CaseMetal::Platinum,
+        CaseMetal::Gold,
+        CaseMetal::RoseGold,
+    ];
+
+    /// Stable id stored in settings.
+    pub fn id(self) -> &'static str {
+        match self {
+            CaseMetal::Original => "original",
+            CaseMetal::Platinum => "platinum",
+            CaseMetal::Gold => "gold",
+            CaseMetal::RoseGold => "rose-gold",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|m| m.id() == id)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            CaseMetal::Original => "Original",
+            CaseMetal::Platinum => "Platinum",
+            CaseMetal::Gold => "Gold",
+            CaseMetal::RoseGold => "Rose Gold",
+        }
+    }
+
+    /// None: leave each face its own metal.
+    pub fn metal(self) -> Option<Metal> {
+        match self {
+            CaseMetal::Original => None,
+            CaseMetal::Platinum => Some(PLATINUM),
+            CaseMetal::Gold => Some(YELLOW_GOLD),
+            CaseMetal::RoseGold => Some(ROSE_GOLD),
+        }
+    }
+}
+
+/// Shown in the case dropdown.
+impl std::fmt::Display for CaseMetal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
 /// Everything a face can show at one instant.
 pub struct Context<'a> {
+    /// The user's choice of case metal; None keeps the face's own.
+    pub case: Option<Metal>,
     pub reading: &'a Reading,
     pub angles: HandAngles,
     pub calendar: Calendar,
@@ -133,6 +195,13 @@ pub struct Context<'a> {
     /// Balance angles (relative to the cage) at a few instants across the
     /// last frame, oldest first, for motion blur. The last is "now".
     pub balance_blur: [f32; 4],
+}
+
+impl Context<'_> {
+    /// The metal to draw the case in, given the one the face was designed in.
+    pub fn case_metal(&self, designed: Metal) -> Metal {
+        self.case.unwrap_or(designed)
+    }
 }
 
 /// Canvas program for one watch.

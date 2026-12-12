@@ -21,10 +21,11 @@ const SECONDS_Y: f32 = 0.47;
 const SECONDS_R: f32 = 0.19;
 
 pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
+    let case = ctx.case_metal(STEEL);
     let g = Geom::new(frame.size());
     let r = g.dial;
 
-    draw_case(frame, &g, STEEL);
+    draw_case(frame, &g, case);
     radial_disc(frame, g.c, r, DIAL_EDGE, DIAL_CENTER);
     inner_shadow(frame, g.c, r, r * 0.008, 0.10);
 
@@ -87,7 +88,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
         g.at(0.0, -0.49),
         r * 0.058,
         ctx.reading.is_day(),
-        STEEL.mid,
+        case.mid,
     );
 
     let sc = g.at(0.0, SECONDS_Y);

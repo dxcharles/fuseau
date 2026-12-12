@@ -18,7 +18,7 @@ use crate::geo::{self, City, Hit};
 use crate::movement::{Escapement, hand_angles};
 use crate::settings::{Settings, WatchConfig, WatchSize};
 use crate::time::{Reading, SmoothClock};
-use crate::ui::face::{Context, FaceKind, WatchFace};
+use crate::ui::face::{CaseMetal, Context, FaceKind, WatchFace};
 use crate::ui::fonts;
 use crate::ui::theme::{Palette, ThemeKind};
 const TOAST_DURATION: Duration = Duration::from_secs(8);
@@ -35,6 +35,7 @@ struct Watch {
     title: String,
     tz: TimeZone,
     face: FaceKind,
+    case: CaseMetal,
     /// South of the equator the moon waxes from the left.
     southern: bool,
     reading: Reading,
@@ -59,6 +60,7 @@ impl Watch {
             title,
             tz,
             face,
+            case: CaseMetal::Original,
             southern,
             reading,
             dial: canvas::Cache::new(),
@@ -138,6 +140,10 @@ pub enum Message {
     ResetHome,
     SetGlobalFace(FaceKind),
     SetTheme(ThemeKind),
+    /// One case metal for every watch.
+    SetGlobalCase(CaseMetal),
+    /// Set one watch's case metal (None: the home watch).
+    SetWatchCase(Option<u64>, CaseMetal),
     /// Set one watch's face (None: the home watch).
     SetWatchFace(Option<u64>, FaceKind),
     SetSize(WatchSize),
@@ -201,7 +207,21 @@ impl App {
                 (format!("{name} · Local"), local_tz.clone())
             }
         };
-        Watch::new(None, title, tz, face, southern, now, local_tz)
+        let case = Self::resolve_case(settings, settings.home_case.as_deref());
+        Watch {
+            case,
+            ..Watch::new(None, title, tz, face, southern, now, local_tz)
+        }
+    }
+
+    /// A watch's case metal: its own override, else the global one.
+    fn resolve_case(settings: &Settings, own: Option<&str>) -> CaseMetal {
+        own.and_then(CaseMetal::from_id)
+            .unwrap_or_else(|| Self::global_case(settings))
+    }
+
+    fn global_case(settings: &Settings) -> CaseMetal {
+        CaseMetal::from_id(&settings.case).unwrap_or(CaseMetal::Original)
     }
 
     fn global_face(settings: &Settings) -> FaceKind {
@@ -223,15 +243,18 @@ impl App {
                     .as_deref()
                     .and_then(FaceKind::from_id)
                     .unwrap_or_else(|| Self::global_face(&self.settings));
-                Some(Watch::new(
-                    Some(w.id),
-                    title,
-                    tz,
-                    face,
-                    w.city.lat < 0.0,
-                    self.now,
-                    &self.local_tz,
-                ))
+                Some(Watch {
+                    case: Self::resolve_case(&self.settings, w.case.as_deref()),
+                    ..Watch::new(
+                        Some(w.id),
+                        title,
+                        tz,
+                        face,
+                        w.city.lat < 0.0,
+                        self.now,
+                        &self.local_tz,
+                    )
+                })
             })
             .collect();
     }
@@ -423,6 +446,30 @@ impl App {
                 self.theme = theme.iced_theme();
                 self.persist();
             }
+            Message::SetGlobalCase(case) => {
+                // "Match all", as for faces: overrides cleared. Rebuilding
+                // the watches drops their cached dials.
+                self.settings.case = case.id().into();
+                self.settings.home_case = None;
+                for w in &mut self.settings.watches {
+                    w.case = None;
+                }
+                self.persist();
+                self.rebuild();
+            }
+            Message::SetWatchCase(id, case) => {
+                let case = Some(case.id().to_string());
+                match id {
+                    None => self.settings.home_case = case,
+                    Some(id) => {
+                        if let Some(w) = self.settings.watches.iter_mut().find(|w| w.id == id) {
+                            w.case = case;
+                        }
+                    }
+                }
+                self.persist();
+                self.rebuild();
+            }
             Message::SetWatchFace(id, face) => {
                 let face = Some(face.id().to_string());
                 match id {
@@ -454,6 +501,7 @@ impl App {
                     city,
                     label: None,
                     face: None,
+                    case: None,
                 });
                 self.toast = Some(Toast {
                     message: format!("Added {name}"),
@@ -487,9 +535,14 @@ impl App {
         let global = Self::global_face(&self.settings);
         // One face for every watch; "Mixed" while some watch has its own.
         let p = self.palette();
-        let faces = face_picker(p, (!mixed).then_some(global), Message::SetGlobalFace, 13)
-            .placeholder("Mixed")
-            .width(190);
+        let faces = face_picker(
+            p,
+            (!mixed).then_some(global),
+            Message::SetGlobalFace,
+            Look::Header,
+        )
+        .placeholder("Mixed")
+        .width(190);
         let sizes = row(WatchSize::ALL
             .into_iter()
             .map(|s| toggle(p, s.label(), s == self.settings.size, Message::SetSize(s))))
@@ -499,9 +552,20 @@ impl App {
             &ThemeKind::ALL[..],
             Some(Self::theme_kind(&self.settings)),
             Message::SetTheme,
-            13,
+            Look::Header,
         )
         .width(130);
+        let mixed_cases = self.settings.home_case.is_some()
+            || self.settings.watches.iter().any(|w| w.case.is_some());
+        let cases = styled_pick_list(
+            p,
+            &CaseMetal::ALL[..],
+            (!mixed_cases).then(|| Self::global_case(&self.settings)),
+            Message::SetGlobalCase,
+            Look::Header,
+        )
+        .placeholder("Mixed")
+        .width(120);
         let header = row![
             text("Fuseau")
                 .font(fonts::LABEL_ITALIC)
@@ -510,6 +574,8 @@ impl App {
             space::horizontal(),
             text("Face for all:").size(13).color(p.muted),
             faces,
+            text("Case for all:").size(13).color(p.muted),
+            cases,
             text("Size:").size(13).color(p.muted),
             sizes,
             text("Theme:").size(13).color(p.muted),
@@ -582,31 +648,47 @@ impl App {
         .align_x(Center);
 
         // Controls appear while the pointer is over the watch.
-        let controls: Element<'a, Message> = match w.id {
+        let id = w.id;
+        // Stacked, so they fit over the smallest watch.
+        let pickers = column![
+            face_picker(
+                p,
+                Some(w.face),
+                move |f| Message::SetWatchFace(id, f),
+                Look::OnWatch
+            ),
+            styled_pick_list(
+                p,
+                &CaseMetal::ALL[..],
+                Some(w.case),
+                move |c| Message::SetWatchCase(id, c),
+                Look::OnWatch
+            ),
+        ]
+        .spacing(4)
+        .align_x(Right);
+        let chips = match w.id {
             Some(id) => row![
-                face_picker(
-                    p,
-                    Some(w.face),
-                    move |f| Message::SetWatchFace(Some(id), f),
-                    12
-                ),
                 chip(p, "‹", Message::Move(id, -1)),
                 chip(p, "›", Message::Move(id, 1)),
                 chip(p, "✕", Message::Remove(id)),
-            ]
-            .spacing(4)
-            .into(),
+            ],
             None => {
-                let mut r = row![
-                    face_picker(p, Some(w.face), |f| Message::SetWatchFace(None, f), 12),
-                    chip(p, "Change city", Message::OpenSearch(SearchMode::Home)),
-                ];
+                let r = row![chip(
+                    p,
+                    "Change city",
+                    Message::OpenSearch(SearchMode::Home)
+                )];
                 if self.settings.home.is_some() {
-                    r = r.push(chip(p, "Use system", Message::ResetHome));
+                    r.push(chip(p, "Use system", Message::ResetHome))
+                } else {
+                    r
                 }
-                r.spacing(4).into()
             }
-        };
+        }
+        .spacing(4);
+        let controls: Element<'a, Message> =
+            column![chips, pickers].spacing(4).align_x(Right).into();
         let dragging = self.drag.as_ref().map(|d| d.id);
         let lifted = dragging.is_some() && dragging == w.id;
         // The watch being carried is outlined where it will land.
@@ -657,6 +739,7 @@ impl App {
             complications::tourbillon(r.seconds - dt, esc).balance as f32
         });
         Context {
+            case: w.case.metal(),
             reading: r,
             angles: hand_angles(r.hour, r.minute, r.seconds, esc),
             calendar: Calendar::new(r.date),
@@ -957,14 +1040,21 @@ fn toggle(p: Palette, label: &str, active: bool, on_press: Message) -> Element<'
         .into()
 }
 
+/// Where a dropdown sits: in the header, or floating over a watch.
+#[derive(Debug, Clone, Copy)]
+enum Look {
+    Header,
+    OnWatch,
+}
+
 /// Dropdown of every face.
 fn face_picker<'a>(
     p: Palette,
     selected: Option<FaceKind>,
     on_select: impl Fn(FaceKind) -> Message + 'a,
-    size: u32,
+    look: Look,
 ) -> pick_list::PickList<'a, FaceKind, &'static [FaceKind], FaceKind, Message> {
-    styled_pick_list(p, &FaceKind::ALL[..], selected, on_select, size)
+    styled_pick_list(p, &FaceKind::ALL[..], selected, on_select, look)
 }
 
 /// A dropdown in the window's theme.
@@ -973,30 +1063,39 @@ fn styled_pick_list<'a, T>(
     options: &'static [T],
     selected: Option<T>,
     on_select: impl Fn(T) -> Message + 'a,
-    size: u32,
+    look: Look,
 ) -> pick_list::PickList<'a, T, &'static [T], T, Message>
 where
     T: ToString + PartialEq + Clone + 'a,
 {
     pick_list(options, selected, on_select)
-        .text_size(size)
+        .text_size(match look {
+            Look::Header => 13,
+            Look::OnWatch => 12,
+        })
         .padding([5, 12])
         .style(move |_, status| pick_list::Style {
             text_color: p.label,
             placeholder_color: p.muted,
             handle_color: p.accent,
-            background: Color {
-                a: if matches!(
+            background: {
+                let hot = matches!(
                     status,
                     pick_list::Status::Hovered | pick_list::Status::Opened { .. }
-                ) {
-                    0.22
-                } else {
-                    0.10
-                },
-                ..p.accent
-            }
-            .into(),
+                );
+                match look {
+                    Look::Header => Color {
+                        a: if hot { 0.22 } else { 0.10 },
+                        ..p.accent
+                    },
+                    // Nearly solid, to stay legible over any dial.
+                    Look::OnWatch => Color {
+                        a: if hot { 0.97 } else { 0.88 },
+                        ..p.chip
+                    },
+                }
+                .into()
+            },
             border: Border {
                 radius: 14.0.into(),
                 width: 1.0,

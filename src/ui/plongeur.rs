@@ -24,11 +24,12 @@ const RED: Color = rgb(0xD2, 0x3A, 0x34);
 const OPENING: f32 = 0.775;
 
 pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
+    let case = ctx.case_metal(STEEL);
     let g = Geom::new(frame.size());
     let r = g.dial * OPENING;
 
-    draw_case(frame, &g, STEEL);
-    draw_bezel(frame, &g);
+    draw_case(frame, &g, case);
+    draw_bezel(frame, &g, case);
 
     radial_disc(frame, g.c, r, DIAL_EDGE, DIAL_CENTER);
     inner_shadow(frame, g.c, r, r * 0.012, 0.30);
@@ -111,7 +112,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
         g.at(0.0, 0.40 * OPENING),
         r * 0.080,
         ctx.reading.is_day(),
-        STEEL.mid,
+        case.mid,
     );
     date_window(
         frame,
@@ -125,7 +126,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
 
 /// The timing bezel: a black insert engraved with a sixty-minute scale,
 /// graduated minute by minute for the first quarter of an hour.
-fn draw_bezel(frame: &mut Frame, g: &Geom) {
+fn draw_bezel(frame: &mut Frame, g: &Geom, case: Metal) {
     let outer = g.dial;
     let inner = g.dial * OPENING * 1.03;
     let mid = (outer + inner) / 2.0;
@@ -192,7 +193,7 @@ fn draw_bezel(frame: &mut Frame, g: &Geom) {
     }
 
     // Polished lip between insert and dial.
-    let stops = [STEEL.light, STEEL.mid, STEEL.dark];
+    let stops = [case.light, case.mid, case.dark];
     frame.fill(
         &Path::circle(g.c, inner),
         metal_fill(g.c, inner, stops, true),
@@ -200,7 +201,7 @@ fn draw_bezel(frame: &mut Frame, g: &Geom) {
     frame.stroke(
         &Path::circle(g.c, g.dial * OPENING * 1.003),
         Stroke::default()
-            .with_color(rgba(STEEL.dark, 0.9))
+            .with_color(rgba(case.dark, 0.9))
             .with_width(g.dial * 0.006),
     );
 }

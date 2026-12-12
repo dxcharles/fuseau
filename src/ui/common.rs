@@ -63,6 +63,14 @@ pub const WHITE_GOLD: Metal = Metal {
     bezel: rgb(0x8C, 0x91, 0x98),
 };
 
+/// Cooler and a touch brighter than white gold.
+pub const PLATINUM: Metal = Metal {
+    light: rgb(0xFA, 0xFB, 0xFC),
+    mid: rgb(0xC9, 0xCD, 0xD2),
+    dark: rgb(0x66, 0x6B, 0x73),
+    bezel: rgb(0x96, 0x9B, 0xA3),
+};
+
 // --------------------------------------------------------------- geometry
 
 /// Key dimensions of a watch drawn into a square of side `size`.

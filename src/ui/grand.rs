@@ -53,7 +53,8 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     let g = Geom::new(frame.size());
     let r = g.dial;
 
-    draw_case(frame, &g, WHITE_GOLD);
+    let case = ctx.case_metal(WHITE_GOLD);
+    draw_case(frame, &g, case);
 
     // Chapter ring, then the engine-turned centre.
     radial_disc(frame, g.c, r, SILVER_EDGE, SILVER_MID);
@@ -94,7 +95,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     sub_window(frame, date_sub, r * SUB_R, &leap);
 
     draw_moon_phase(frame, &g, ctx);
-    draw_tourbillon_aperture(frame, &g);
+    draw_tourbillon_aperture(frame, &g, case);
 
     // Calendar hands only move at midnight, so they live in the cached
     // layer (beneath the main hands either way).
@@ -447,7 +448,7 @@ fn draw_moon(frame: &mut Frame, at: Point, m: f32) {
 
 /// The static part: bevelled opening, perlage-finished movement plate and
 /// a seconds scale for the cage's pointer.
-fn draw_tourbillon_aperture(frame: &mut Frame, g: &Geom) {
+fn draw_tourbillon_aperture(frame: &mut Frame, g: &Geom, case: Metal) {
     let r = g.dial;
     let t = g.at(0.0, TOURB_Y);
     let a = r * TOURB_R;
@@ -467,7 +468,7 @@ fn draw_tourbillon_aperture(frame: &mut Frame, g: &Geom) {
         );
     }
 
-    let stops = [WHITE_GOLD.light, WHITE_GOLD.mid, WHITE_GOLD.dark];
+    let stops = [case.light, case.mid, case.dark];
     frame.fill(&Path::circle(t, a * 1.04), metal_fill(t, a, stops, true));
     frame.fill(&Path::circle(t, a * 0.97), metal_fill(t, a, stops, false));
     radial_disc(

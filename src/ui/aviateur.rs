@@ -36,10 +36,11 @@ fn reserve_angle(fraction: f32) -> f32 {
 }
 
 pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
+    let case = ctx.case_metal(STEEL);
     let g = Geom::new(frame.size());
     let r = g.dial;
 
-    draw_case(frame, &g, STEEL);
+    draw_case(frame, &g, case);
     radial_disc(frame, g.c, r, DIAL_EDGE, DIAL_CENTER);
     inner_shadow(frame, g.c, r, r * 0.010, 0.30);
 
@@ -110,9 +111,9 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
         g.at(-RESERVE_X, 0.0),
         r * 0.085,
         ctx.reading.is_day(),
-        STEEL.mid,
+        case.mid,
     );
-    draw_date(frame, &g, ctx.reading.day_of_month());
+    draw_date(frame, &g, ctx.reading.day_of_month(), case);
 }
 
 fn draw_reserve_scale(frame: &mut Frame, g: &Geom) {
@@ -160,7 +161,7 @@ fn draw_reserve_scale(frame: &mut Frame, g: &Geom) {
 }
 
 /// White figures on a black date disc, in a steel frame.
-fn draw_date(frame: &mut Frame, g: &Geom, day: i8) {
+fn draw_date(frame: &mut Frame, g: &Geom, day: i8, case: Metal) {
     let r = g.dial;
     let center = g.at(0.0, DATE_Y);
     let size = Size::new(r * 0.15, r * 0.11);
@@ -169,7 +170,7 @@ fn draw_date(frame: &mut Frame, g: &Geom, day: i8) {
     frame.fill_rectangle(
         Point::new(tl.x - pad, tl.y - pad),
         Size::new(size.width + 2.0 * pad, size.height + 2.0 * pad),
-        STEEL.mid,
+        case.mid,
     );
     frame.fill_rectangle(tl, size, rgb(0x10, 0x11, 0x13));
     draw_number(frame, &day.to_string(), center, r * 0.065, 0.14, PRINT);
@@ -213,6 +214,7 @@ impl Propeller {
 }
 
 pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
+    let case = ctx.case_metal(STEEL);
     let g = Geom::new(frame.size());
     let r = g.dial;
     let a = &ctx.angles;
@@ -236,7 +238,7 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         HAND,
         |f, c, lit| small.draw(f, c, lit),
     );
-    draw_metal_cap(frame, pc, s * 0.09, STEEL);
+    draw_metal_cap(frame, pc, s * 0.09, case);
 
     let hour = Propeller {
         length: r * 0.54,
@@ -257,6 +259,6 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     with_shadow(frame, g.c, r, 0.024, a.second as f32, LUME, |f, c, _| {
         draw_seconds_hand(f, r, c)
     });
-    draw_metal_cap(frame, g.c, r * 0.034, STEEL);
+    draw_metal_cap(frame, g.c, r * 0.034, case);
     draw_glare(frame, &g);
 }

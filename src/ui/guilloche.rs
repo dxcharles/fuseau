@@ -33,10 +33,11 @@ const NUMERALS: [&str; 12] = [
 ];
 
 pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
+    let case = ctx.case_metal(ROSE_GOLD);
     let g = Geom::new(frame.size());
     let r = g.dial;
 
-    draw_case(frame, &g, ROSE_GOLD);
+    draw_case(frame, &g, case);
     frame.fill(&Path::circle(g.c, r), SILVER);
 
     // Outer edge: a beaded border, then a dot for every minute.
@@ -50,7 +51,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     draw_chapter_ring(frame, &g);
     draw_hobnail(frame, &g);
     draw_plaque(frame, &g);
-    draw_day_night(frame, &g, ctx.reading.is_day());
+    draw_day_night(frame, &g, ctx.reading.is_day(), case);
     draw_seconds_dial(frame, &g);
     inner_shadow(frame, g.c, r, r * 0.008, 0.10);
 }
@@ -180,7 +181,7 @@ fn draw_plaque(frame: &mut Frame, g: &Geom) {
 }
 
 /// Day/night aperture in its own satin reserve, balancing the seconds.
-fn draw_day_night(frame: &mut Frame, g: &Geom, is_day: bool) {
+fn draw_day_night(frame: &mut Frame, g: &Geom, is_day: bool, case: Metal) {
     let r = g.dial;
     let c = g.at(DAY_NIGHT_X, DAY_NIGHT_Y);
     frame.fill(&Path::circle(c, r * 0.118), SATIN_LIGHT);
@@ -191,7 +192,7 @@ fn draw_day_night(frame: &mut Frame, g: &Geom, is_day: bool) {
             .with_width(r * 0.0035),
     );
     beads(frame, c, r * 0.098, 28, r * 0.0055, rgba(INK, 0.6));
-    day_night_aperture(frame, c, r * 0.072, is_day, ROSE_GOLD.mid);
+    day_night_aperture(frame, c, r * 0.072, is_day, case.mid);
 }
 
 /// Small seconds, set off-centre: a basket-weave middle inside a satin

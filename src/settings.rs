@@ -18,6 +18,9 @@ pub struct WatchConfig {
     /// Face override; None uses the global face (M3).
     #[serde(default)]
     pub face: Option<String>,
+    /// Case metal override; None uses the global case metal.
+    #[serde(default)]
+    pub case: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -41,6 +44,13 @@ pub struct Settings {
     /// Window colour theme id.
     #[serde(default = "default_theme")]
     pub theme: String,
+    /// Case metal id for every watch without its own override; "original"
+    /// leaves each face its own.
+    #[serde(default = "default_case")]
+    pub case: String,
+    /// Case metal override for the home watch.
+    #[serde(default)]
+    pub home_case: Option<String>,
 }
 
 fn version() -> u32 {
@@ -49,6 +59,10 @@ fn version() -> u32 {
 
 fn default_theme() -> String {
     "graphite".into()
+}
+
+fn default_case() -> String {
+    "original".into()
 }
 
 fn default_face() -> String {
@@ -128,6 +142,7 @@ impl Settings {
                 city: find_city(name, tz),
                 label: None,
                 face: None,
+                case: None,
             })
             .collect();
         Self {
@@ -138,6 +153,8 @@ impl Settings {
             home_face: None,
             size: WatchSize::default(),
             theme: default_theme(),
+            case: default_case(),
+            home_case: None,
         }
     }
 

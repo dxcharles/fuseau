@@ -20,10 +20,11 @@ const SECONDS_Y: f32 = 0.46;
 const SECONDS_R: f32 = 0.21;
 
 pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
+    let case = ctx.case_metal(YELLOW_GOLD);
     let g = Geom::new(frame.size());
     let r = g.dial;
 
-    draw_case(frame, &g, YELLOW_GOLD);
+    draw_case(frame, &g, case);
     radial_disc(frame, g.c, r, OPALINE_EDGE, OPALINE_CENTER);
     inner_shadow(frame, g.c, r, r * 0.008, 0.10);
 
@@ -52,11 +53,11 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
             0 => {
                 for side in [-1.0, 1.0] {
                     let da = side * 0.034;
-                    applied_baton(frame, g.c, r * 0.81, a + da, len, w * 0.85, YELLOW_GOLD);
+                    applied_baton(frame, g.c, r * 0.81, a + da, len, w * 0.85, case);
                 }
             }
             6 => {}
-            _ => applied_baton(frame, g.c, r * 0.83, a, len, w, YELLOW_GOLD),
+            _ => applied_baton(frame, g.c, r * 0.83, a, len, w, case),
         }
     }
 
@@ -81,7 +82,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
         g.at(0.0, -0.56),
         r * 0.065,
         ctx.reading.is_day(),
-        YELLOW_GOLD.mid,
+        case.mid,
     );
 
     let sc = g.at(0.0, SECONDS_Y);
@@ -91,6 +92,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
 }
 
 pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
+    let case = ctx.case_metal(YELLOW_GOLD);
     let g = Geom::new(frame.size());
     let r = g.dial;
     let a = &ctx.angles;
@@ -103,10 +105,10 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         r,
         0.006,
         a.second as f32,
-        YELLOW_GOLD.dark,
+        case.dark,
         |f, c, _| draw_sub_seconds(f, s, c),
     );
-    draw_metal_cap(frame, sc, s * 0.09, YELLOW_GOLD);
+    draw_metal_cap(frame, sc, s * 0.09, case);
 
     let hour = Dauphine {
         length: r * 0.58,
@@ -118,24 +120,12 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         width: r * 0.052,
         tail: r * 0.10,
     };
-    metal_hand(
-        frame,
-        g.c,
-        r,
-        0.012,
-        a.hour as f32,
-        YELLOW_GOLD,
-        |f, c, lit| hour.draw(f, c, lit),
-    );
-    metal_hand(
-        frame,
-        g.c,
-        r,
-        0.018,
-        a.minute as f32,
-        YELLOW_GOLD,
-        |f, c, lit| minute.draw(f, c, lit),
-    );
-    draw_metal_cap(frame, g.c, r * 0.030, YELLOW_GOLD);
+    metal_hand(frame, g.c, r, 0.012, a.hour as f32, case, |f, c, lit| {
+        hour.draw(f, c, lit)
+    });
+    metal_hand(frame, g.c, r, 0.018, a.minute as f32, case, |f, c, lit| {
+        minute.draw(f, c, lit)
+    });
+    draw_metal_cap(frame, g.c, r * 0.030, case);
     draw_glare(frame, &g);
 }

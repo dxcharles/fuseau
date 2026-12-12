@@ -39,26 +39,27 @@ fn reserve_angle(fraction: f32) -> f32 {
 }
 
 pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
+    let case = ctx.case_metal(ROSE_GOLD);
     let g = Geom::new(frame.size());
     let r = g.dial;
 
-    draw_case(frame, &g, ROSE_GOLD);
+    draw_case(frame, &g, case);
     radial_disc(frame, g.c, r, SILVER_EDGE, SILVER_CENTER);
     inner_shadow(frame, g.c, r, r * 0.008, 0.10);
 
-    draw_time_dial(frame, &g);
-    draw_outsize_date(frame, &g, ctx.reading.day_of_month());
+    draw_time_dial(frame, &g, case);
+    draw_outsize_date(frame, &g, ctx.reading.day_of_month(), case);
     draw_reserve_scale(frame, &g);
     day_night_aperture(
         frame,
         g.at(-SIDE_X, SIDE_Y),
         r * 0.10,
         ctx.reading.is_day(),
-        ROSE_GOLD.mid,
+        case.mid,
     );
 }
 
-fn draw_time_dial(frame: &mut Frame, g: &Geom) {
+fn draw_time_dial(frame: &mut Frame, g: &Geom, case: Metal) {
     let r = g.dial;
     let c = g.at(0.0, TIME_Y);
     let t = r * TIME_R;
@@ -87,7 +88,7 @@ fn draw_time_dial(frame: &mut Frame, g: &Geom) {
         } else {
             (t * 0.15, t * 0.040)
         };
-        applied_baton(frame, c, t * 0.76, a, len, w, ROSE_GOLD);
+        applied_baton(frame, c, t * 0.76, a, len, w, case);
     }
 
     label(
@@ -114,7 +115,7 @@ fn draw_time_dial(frame: &mut Frame, g: &Geom) {
 }
 
 /// Two windows side by side in an applied gold frame.
-fn draw_outsize_date(frame: &mut Frame, g: &Geom, day: i8) {
+fn draw_outsize_date(frame: &mut Frame, g: &Geom, day: i8, case: Metal) {
     let r = g.dial;
     let cell = Size::new(r * 0.165, r * 0.215);
     let gap = r * 0.030;
@@ -132,22 +133,12 @@ fn draw_outsize_date(frame: &mut Frame, g: &Geom, day: i8) {
     frame.fill_rectangle(
         tl,
         Size::new(fw, fh),
-        metal_fill(
-            center,
-            fw / 2.0,
-            [ROSE_GOLD.light, ROSE_GOLD.mid, ROSE_GOLD.dark],
-            false,
-        ),
+        metal_fill(center, fw / 2.0, [case.light, case.mid, case.dark], false),
     );
     frame.fill_rectangle(
         Point::new(tl.x + r * 0.012, tl.y + r * 0.012),
         Size::new(fw - r * 0.024, fh - r * 0.024),
-        metal_fill(
-            center,
-            fw / 2.0,
-            [ROSE_GOLD.light, ROSE_GOLD.mid, ROSE_GOLD.bezel],
-            true,
-        ),
+        metal_fill(center, fw / 2.0, [case.light, case.mid, case.bezel], true),
     );
 
     let tens = (day / 10).to_string();
@@ -160,7 +151,7 @@ fn draw_outsize_date(frame: &mut Frame, g: &Geom, day: i8) {
             cell,
             r * 0.20,
             digit,
-            ROSE_GOLD.dark,
+            case.dark,
         );
     }
 }
@@ -228,6 +219,7 @@ fn draw_reserve_scale(frame: &mut Frame, g: &Geom) {
 }
 
 pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
+    let case = ctx.case_metal(ROSE_GOLD);
     let g = Geom::new(frame.size());
     let r = g.dial;
     let a = &ctx.angles;
@@ -250,10 +242,10 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         r,
         0.005,
         reserve_angle(reserve),
-        ROSE_GOLD,
+        case,
         |f, c, lit| hand.draw(f, c, lit),
     );
-    draw_metal_cap(frame, pc, s * 0.10, ROSE_GOLD);
+    draw_metal_cap(frame, pc, s * 0.10, case);
 
     // Small seconds.
     let sc = g.at(0.0, SECONDS_Y);
@@ -264,10 +256,10 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         r,
         0.006,
         a.second as f32,
-        ROSE_GOLD.dark,
+        case.dark,
         |f, c, _| draw_sub_seconds(f, ss, c),
     );
-    draw_metal_cap(frame, sc, ss * 0.10, ROSE_GOLD);
+    draw_metal_cap(frame, sc, ss * 0.10, case);
 
     // Time.
     let tc = g.at(0.0, TIME_Y);
@@ -286,24 +278,12 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         head_len: t * 0.28,
         tail: t * 0.14,
     };
-    metal_hand(
-        frame,
-        tc,
-        r,
-        0.012,
-        a.hour as f32,
-        ROSE_GOLD,
-        |f, c, lit| hour.draw(f, c, lit),
-    );
-    metal_hand(
-        frame,
-        tc,
-        r,
-        0.018,
-        a.minute as f32,
-        ROSE_GOLD,
-        |f, c, lit| minute.draw(f, c, lit),
-    );
-    draw_metal_cap(frame, tc, t * 0.05, ROSE_GOLD);
+    metal_hand(frame, tc, r, 0.012, a.hour as f32, case, |f, c, lit| {
+        hour.draw(f, c, lit)
+    });
+    metal_hand(frame, tc, r, 0.018, a.minute as f32, case, |f, c, lit| {
+        minute.draw(f, c, lit)
+    });
+    draw_metal_cap(frame, tc, t * 0.05, case);
     draw_glare(frame, &g);
 }

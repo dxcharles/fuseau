@@ -18,10 +18,11 @@ const FLECK_WARM: Color = rgb(0xFF, 0xE9, 0xC4);
 const FLECK_COLD: Color = rgb(0xD6, 0xE4, 0xFF);
 
 pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
+    let case = ctx.case_metal(WHITE_GOLD);
     let g = Geom::new(frame.size());
     let r = g.dial;
 
-    draw_case(frame, &g, WHITE_GOLD);
+    draw_case(frame, &g, case);
     radial_disc(frame, g.c, r, NIGHT_EDGE, NIGHT_CENTER);
     draw_aventurine(frame, &g);
     inner_shadow(frame, g.c, r, r * 0.010, 0.35);
@@ -49,12 +50,12 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
                         a + side * 0.032,
                         r * 0.15,
                         r * 0.032,
-                        WHITE_GOLD,
+                        case,
                     );
                 }
             }
-            3 | 6 | 9 => applied_baton(frame, g.c, r * 0.83, a, r * 0.15, r * 0.036, WHITE_GOLD),
-            _ => applied_dot(frame, g.polar(r * 0.85, a), r * 0.030, WHITE_GOLD),
+            3 | 6 | 9 => applied_baton(frame, g.c, r * 0.83, a, r * 0.15, r * 0.036, case),
+            _ => applied_dot(frame, g.polar(r * 0.85, a), r * 0.030, case),
         }
     }
 
@@ -79,7 +80,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
         g.at(0.0, 0.42),
         r * 0.085,
         ctx.reading.is_day(),
-        WHITE_GOLD.mid,
+        case.mid,
     );
 }
 
@@ -112,6 +113,7 @@ fn draw_aventurine(frame: &mut Frame, g: &Geom) {
 }
 
 pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
+    let case = ctx.case_metal(WHITE_GOLD);
     let g = Geom::new(frame.size());
     let r = g.dial;
     let a = &ctx.angles;
@@ -126,33 +128,21 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         width: r * 0.056,
         tail: r * 0.07,
     };
-    metal_hand(
-        frame,
-        g.c,
-        r,
-        0.012,
-        a.hour as f32,
-        WHITE_GOLD,
-        |f, c, lit| hour.draw(f, c, lit),
-    );
-    metal_hand(
-        frame,
-        g.c,
-        r,
-        0.018,
-        a.minute as f32,
-        WHITE_GOLD,
-        |f, c, lit| minute.draw(f, c, lit),
-    );
+    metal_hand(frame, g.c, r, 0.012, a.hour as f32, case, |f, c, lit| {
+        hour.draw(f, c, lit)
+    });
+    metal_hand(frame, g.c, r, 0.018, a.minute as f32, case, |f, c, lit| {
+        minute.draw(f, c, lit)
+    });
     with_shadow(
         frame,
         g.c,
         r,
         0.024,
         a.second as f32,
-        WHITE_GOLD.mid,
+        case.mid,
         |f, c, _| draw_seconds_hand(f, r, c),
     );
-    draw_metal_cap(frame, g.c, r * 0.030, WHITE_GOLD);
+    draw_metal_cap(frame, g.c, r * 0.030, case);
     draw_glare(frame, &g);
 }

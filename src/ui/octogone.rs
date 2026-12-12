@@ -32,11 +32,12 @@ fn octagon(center: Point, radius: f32) -> Path {
 }
 
 pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
+    let case = ctx.case_metal(STEEL);
     let g = Geom::new(frame.size());
     let r = g.dial * OPENING;
 
-    draw_case(frame, &g, STEEL);
-    draw_bezel(frame, &g);
+    draw_case(frame, &g, case);
+    draw_bezel(frame, &g, case);
 
     // Dial: the embossed centre inside a plain flange for the minutes.
     radial_disc(frame, g.c, r, BLUE_EDGE, BLUE_CENTER);
@@ -129,9 +130,9 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
 
 /// Brushed octagon with a polished bevel and eight hexagonal screws whose
 /// slots follow the circle.
-fn draw_bezel(frame: &mut Frame, g: &Geom) {
+fn draw_bezel(frame: &mut Frame, g: &Geom, case: Metal) {
     let outer = g.case * 0.995;
-    let stops = [STEEL.light, STEEL.mid, STEEL.dark];
+    let stops = [case.light, case.mid, case.dark];
     frame.fill(&octagon(g.c, outer), metal_fill(g.c, outer, stops, false));
     // Polished bevel around the brushed top.
     frame.stroke(
@@ -146,9 +147,9 @@ fn draw_bezel(frame: &mut Frame, g: &Geom) {
             g.c,
             outer,
             [
-                lerp(STEEL.light, STEEL.mid, 0.35),
-                STEEL.mid,
-                lerp(STEEL.mid, STEEL.dark, 0.55),
+                lerp(case.light, case.mid, 0.35),
+                case.mid,
+                lerp(case.mid, case.dark, 0.55),
             ],
             false,
         ),
@@ -173,7 +174,7 @@ fn draw_bezel(frame: &mut Frame, g: &Geom) {
     frame.stroke(
         &Path::circle(g.c, opening * 1.004),
         Stroke::default()
-            .with_color(rgba(STEEL.dark, 0.9))
+            .with_color(rgba(case.dark, 0.9))
             .with_width(opening * 0.008),
     );
 
@@ -207,7 +208,7 @@ fn draw_bezel(frame: &mut Frame, g: &Geom) {
                 polar(at, size * 0.78, a - FRAC_PI_2),
             ),
             Stroke::default()
-                .with_color(rgba(STEEL.dark, 0.95))
+                .with_color(rgba(case.dark, 0.95))
                 .with_width(size * 0.22),
         );
     }

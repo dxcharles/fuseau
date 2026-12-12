@@ -15,10 +15,11 @@ const ENAMEL_CENTER: Color = rgb(0xFB, 0xF9, 0xF3);
 const ENAMEL_EDGE: Color = rgb(0xEC, 0xE7, 0xDB);
 
 pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
+    let case = ctx.case_metal(ROSE_GOLD);
     let g = Geom::new(frame.size());
     let r = g.dial;
 
-    draw_case(frame, &g, ROSE_GOLD);
+    draw_case(frame, &g, case);
     radial_disc(frame, g.c, r, ENAMEL_EDGE, ENAMEL_CENTER);
     inner_shadow(frame, g.c, r, r * 0.008, 0.10);
 
@@ -55,7 +56,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     );
 
     draw_date_window(frame, &g, ctx.reading.day_of_month());
-    draw_day_night(frame, &g, ctx.reading.is_day());
+    draw_day_night(frame, &g, ctx.reading.is_day(), case);
 }
 
 fn draw_minute_track(frame: &mut Frame, g: &Geom) {
@@ -106,9 +107,9 @@ fn draw_date_window(frame: &mut Frame, g: &Geom, day: i8) {
 }
 
 /// Small aperture above 6 o'clock: sun by day, moon and stars by night.
-fn draw_day_night(frame: &mut Frame, g: &Geom, is_day: bool) {
+fn draw_day_night(frame: &mut Frame, g: &Geom, is_day: bool, case: Metal) {
     let r = g.dial;
-    day_night_aperture(frame, g.at(0.0, 0.40), r * 0.075, is_day, ROSE_GOLD.mid);
+    day_night_aperture(frame, g.at(0.0, 0.40), r * 0.075, is_day, case.mid);
 }
 
 pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
