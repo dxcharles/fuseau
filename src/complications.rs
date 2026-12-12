@@ -164,44 +164,156 @@ pub const RESERVE_HOURS: f64 = 72.0;
 /// Hour the owner winds the watch fully each morning, local to the watch.
 const WINDING_HOUR: f64 = 8.0;
 
-/// Power reserve left (0..=1) on a hand-wound watch that is wound fully every
-/// morning: it runs down through the day and night, then jumps back to full.
-pub fn power_reserve(hour: u8, minute: u8, seconds: f64) -> f64 {
+/// Time one stroke of the crown takes, seconds.
+const STROKE_SECONDS: f64 = 0.8;
+
+/// Strokes that top up a day's running of the daily-wound watch.
+const DAILY_STROKES: f64 = 20.0;
+
+/// Hours into the day's run, counted from the start of the morning winding.
+fn daily_run_hours(hour: u8, minute: u8, seconds: f64) -> f64 {
     let now = hour as f64 + minute as f64 / 60.0 + seconds / 3600.0;
-    let since = (now - WINDING_HOUR).rem_euclid(24.0);
-    1.0 - since / RESERVE_HOURS
+    (now - WINDING_HOUR).rem_euclid(24.0)
+}
+
+/// True while the owner is winding the daily-wound watch: the reserve hand
+/// then moves between beats, so the dial needs every frame.
+pub fn daily_winding(hour: u8, minute: u8, seconds: f64) -> bool {
+    daily_run_hours(hour, minute, seconds) < DAILY_STROKES * STROKE_SECONDS / 3600.0
+}
+
+/// Power reserve left (0..=1) on a hand-wound watch that is topped up every
+/// morning: it runs down through the day and night, then is wound back to
+/// full at 08:00.
+pub fn power_reserve(hour: u8, minute: u8, seconds: f64) -> f64 {
+    let since = daily_run_hours(hour, minute, seconds);
+    let winding = DAILY_STROKES * STROKE_SECONDS / 3600.0;
+    if since < winding {
+        let low = 1.0 - (24.0 - winding) / RESERVE_HOURS;
+        low + (1.0 - low) * winding_progress(since / winding, DAILY_STROKES)
+    } else {
+        1.0 - (since - winding) / RESERVE_HOURS
+    }
 }
 
 /// Running time of an eight-day movement, hours.
-pub const WEEK_RESERVE_HOURS: f64 = 192.0;
+const EIGHT_DAY_HOURS: f64 = 192.0;
 
-/// Power reserve left (0..=1) on an eight-day watch wound fully every
-/// Monday morning: it never drops below one day's reserve.
-pub fn weekly_power_reserve(weekday: u8, hour: u8, minute: u8, seconds: f64) -> f64 {
-    let now = weekday as f64 * 24.0 + hour as f64 + minute as f64 / 60.0 + seconds / 3600.0;
-    let since = (now - WINDING_HOUR).rem_euclid(7.0 * 24.0);
-    1.0 - since / WEEK_RESERVE_HOURS
+/// Strokes of the crown that wind the eight-day watch from empty.
+const EIGHT_DAY_STROKES: f64 = 60.0;
+
+/// A Monday on which the eight-day watch was wound. Every later winding
+/// falls a whole number of eight-day runs after it.
+const WINDING_EPOCH: Date = jiff::civil::date(2024, 1, 29);
+
+/// Hours into the current eight-day run, counted from the start of winding.
+fn eight_day_run_hours(date: Date, hour: u8, minute: u8, seconds: f64) -> f64 {
+    let days = (date - WINDING_EPOCH).get_days() as f64;
+    let now = days * 24.0 + hour as f64 + minute as f64 / 60.0 + seconds / 3600.0;
+    (now - WINDING_HOUR).rem_euclid(EIGHT_DAY_HOURS)
+}
+
+/// True while the owner is winding the eight-day watch: the reserve hand
+/// then moves between beats, so the dial needs every frame.
+pub fn eight_day_winding(date: Date, hour: u8, minute: u8, seconds: f64) -> bool {
+    eight_day_run_hours(date, hour, minute, seconds) < EIGHT_DAY_STROKES * STROKE_SECONDS / 3600.0
+}
+
+/// Power reserve left (0..=1) on an eight-day watch that runs all the way
+/// down, then is wound fully by hand at 08:00 on the eighth morning.
+pub fn eight_day_reserve(date: Date, hour: u8, minute: u8, seconds: f64) -> f64 {
+    let since = eight_day_run_hours(date, hour, minute, seconds);
+    let winding = EIGHT_DAY_STROKES * STROKE_SECONDS / 3600.0;
+    if since < winding {
+        winding_progress(since / winding, EIGHT_DAY_STROKES)
+    } else {
+        1.0 - (since - winding) / (EIGHT_DAY_HOURS - winding)
+    }
+}
+
+/// Share of a winding done (0..=1) a fraction `t` of the way through its
+/// `count` strokes of the crown.
+///
+/// Each stroke turns the crown, then the fingers let go for a fresh grip:
+/// the click drops back into the ratchet and gives up a little of the turn,
+/// and the hand rests until the next stroke.
+fn winding_progress(t: f64, count: f64) -> f64 {
+    /// Share of a stroke spent turning the crown.
+    const TURN: f64 = 0.55;
+    /// Share of a stroke the click takes to seat.
+    const SEAT: f64 = 0.15;
+    /// Overshoot given back as the click seats, in strokes.
+    const RECOIL: f64 = 0.12;
+    let ease = |v: f64| v * v * (3.0 - 2.0 * v);
+    let strokes = t.clamp(0.0, 1.0) * count;
+    let done = strokes.floor();
+    let u = strokes - done;
+    let gained = if u < TURN {
+        (1.0 + RECOIL) * ease(u / TURN)
+    } else {
+        1.0 + RECOIL * (1.0 - ease(((u - TURN) / SEAT).min(1.0)))
+    };
+    // Fully wound, the crown stops: no overshoot on the last stroke.
+    ((done + gained) / count).min(1.0)
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
-    fn weekly_reserve_never_runs_out() {
-        use super::weekly_power_reserve as w;
-        assert!((w(0, 8, 0, 0.0) - 1.0).abs() < 1e-12); // Monday, just wound
-        assert!((w(1, 8, 0, 0.0) - (1.0 - 24.0 / 192.0)).abs() < 1e-12);
-        let low = w(0, 7, 59, 59.0); // a week later, just before winding
-        assert!((low - 1.0 / 8.0).abs() < 1e-4, "{low}");
-        assert!(w(6, 23, 0, 0.0) > low);
+    fn eight_day_reserve_runs_out_then_is_wound() {
+        use super::eight_day_reserve as w;
+        use jiff::civil::date;
+        // Monday 2026-05-18 08:00 is a winding morning.
+        let d = date(2026, 5, 18);
+        assert!(w(d, 8, 0, 0.0).abs() < 1e-9); // empty: winding starts
+        assert!((w(d, 8, 0, 48.0) - 1.0).abs() < 1e-9); // 60 strokes later, full
+        let day = w(date(2026, 5, 19), 8, 0, 48.0);
+        assert!((day - 7.0 / 8.0).abs() < 1e-4, "{day}");
+        let low = w(date(2026, 5, 26), 7, 59, 59.0); // eight days on
+        assert!((0.0..1e-5).contains(&low), "{low}");
+        assert!(w(date(2026, 5, 26), 8, 0, 48.0) > 0.999);
     }
 
     #[test]
-    fn power_reserve_runs_down_then_rewinds() {
-        use super::power_reserve;
-        assert!((power_reserve(8, 0, 0.0) - 1.0).abs() < 1e-12);
-        assert!((power_reserve(20, 0, 0.0) - (1.0 - 12.0 / 72.0)).abs() < 1e-12);
-        assert!((power_reserve(7, 59, 59.0) - 2.0 / 3.0).abs() < 1e-4);
-        assert!(power_reserve(7, 59, 59.0) < power_reserve(8, 0, 1.0));
+    fn winding_advances_stroke_by_stroke() {
+        use super::{EIGHT_DAY_STROKES, eight_day_winding, winding_progress};
+        use jiff::civil::date;
+        let p = |t| winding_progress(t, EIGHT_DAY_STROKES);
+        let stroke = 1.0 / EIGHT_DAY_STROKES;
+        let mut peak: f64 = 0.0;
+        for k in 0..=6000 {
+            let v = p(k as f64 / 6000.0);
+            assert!((0.0..=1.0).contains(&v));
+            // The click gives back at most a fraction of one stroke.
+            assert!(v > peak - 0.2 * stroke, "step {k}: {v} after {peak}");
+            peak = peak.max(v);
+        }
+        assert_eq!((p(0.0), p(1.0)), (0.0, 1.0));
+        // Between strokes the hand rests exactly on the turn just made.
+        assert!((p(10.9 * stroke) - 11.0 * stroke).abs() < 1e-12);
+        // The crown overshoots, then the click seats.
+        assert!(p(10.55 * stroke) > p(10.9 * stroke));
+        let d = date(2026, 5, 18);
+        assert!(eight_day_winding(d, 8, 0, 20.0));
+        assert!(!eight_day_winding(d, 8, 0, 49.0));
+        assert!(!eight_day_winding(d, 7, 59, 59.0));
+    }
+
+    #[test]
+    fn power_reserve_runs_down_then_is_wound() {
+        use super::{daily_winding, power_reserve};
+        // Winding takes 16 s from 08:00, a day's running above empty.
+        let low = power_reserve(8, 0, 0.0);
+        assert!((low - 2.0 / 3.0).abs() < 1e-4, "{low}");
+        assert!((power_reserve(7, 59, 59.9) - low).abs() < 1e-4);
+        assert!((power_reserve(8, 0, 16.0) - 1.0).abs() < 1e-9);
+        assert!((power_reserve(20, 0, 16.0) - (1.0 - 12.0 / 72.0)).abs() < 1e-9);
+        // Halfway through, between strokes, the hand rests halfway up.
+        let mid = power_reserve(8, 0, 7.9);
+        assert!((mid - (low + (1.0 - low) / 2.0)).abs() < 1e-9, "{mid}");
+        assert!(daily_winding(8, 0, 7.9));
+        assert!(!daily_winding(8, 0, 17.0));
+        assert!(!daily_winding(7, 59, 59.0));
     }
 
     use super::*;

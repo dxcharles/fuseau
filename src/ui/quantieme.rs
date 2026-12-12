@@ -47,9 +47,9 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     radial_disc(frame, g.c, r, SILVER_EDGE, SILVER_CENTER);
     inner_shadow(frame, g.c, r, r * 0.008, 0.10);
 
-    draw_time_dial(frame, &g, case);
+    draw_time_dial(frame, &g, case, ctx.print(PRINT));
     draw_outsize_date(frame, &g, ctx.reading.day_of_month(), case);
-    draw_reserve_scale(frame, &g);
+    draw_reserve_scale(frame, &g, ctx.print(PRINT));
     day_night_aperture(
         frame,
         g.at(-SIDE_X, SIDE_Y),
@@ -59,14 +59,14 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     );
 }
 
-fn draw_time_dial(frame: &mut Frame, g: &Geom, case: Metal) {
+fn draw_time_dial(frame: &mut Frame, g: &Geom, case: Metal, print: Color) {
     let r = g.dial;
     let c = g.at(0.0, TIME_Y);
     let t = r * TIME_R;
     frame.fill(&Path::circle(c, t), TIME_DIAL);
     inner_shadow(frame, c, t, r * 0.005, 0.10);
     let thin = Stroke::default()
-        .with_color(rgba(PRINT, 0.8))
+        .with_color(rgba(print, 0.8))
         .with_width(r * 0.0035);
     frame.stroke(&Path::circle(c, t), thin);
 
@@ -97,7 +97,7 @@ fn draw_time_dial(frame: &mut Frame, g: &Geom, case: Metal) {
         g.at(0.0, TIME_Y - 0.24),
         r * 0.10,
         fonts::DIAL_ITALIC,
-        PRINT,
+        print,
     );
     label(
         frame,
@@ -105,13 +105,13 @@ fn draw_time_dial(frame: &mut Frame, g: &Geom, case: Metal) {
         g.at(0.0, TIME_Y - 0.155),
         r * 0.034,
         fonts::DIAL_ROMAN,
-        rgba(PRINT, 0.75),
+        rgba(print, 0.75),
     );
 
     let sc = g.at(0.0, SECONDS_Y);
     let s = r * SECONDS_R;
-    sunk_subdial(frame, sc, s, r, rgb(0xDD, 0xDA, 0xD2), rgba(PRINT, 0.5));
-    seconds_scale(frame, sc, s, PRINT);
+    sunk_subdial(frame, sc, s, r, rgb(0xDD, 0xDA, 0xD2), rgba(print, 0.5));
+    seconds_scale(frame, sc, s, print);
 }
 
 /// Two windows side by side in an applied gold frame.
@@ -156,7 +156,7 @@ fn draw_outsize_date(frame: &mut Frame, g: &Geom, day: i8, case: Metal) {
     }
 }
 
-fn draw_reserve_scale(frame: &mut Frame, g: &Geom) {
+fn draw_reserve_scale(frame: &mut Frame, g: &Geom, print: Color) {
     let r = g.dial;
     let c = g.at(SIDE_X, SIDE_Y + 0.07);
     let s = r * RESERVE_R;
@@ -171,7 +171,7 @@ fn draw_reserve_scale(frame: &mut Frame, g: &Geom) {
                 polar(c, s, a),
             ),
             Stroke::default()
-                .with_color(PRINT)
+                .with_color(print)
                 .with_width(r * if major { 0.008 } else { 0.005 }),
         );
     }
@@ -182,7 +182,7 @@ fn draw_reserve_scale(frame: &mut Frame, g: &Geom) {
         let color = if f0 < 1.0 / 6.0 {
             rgb(0xA8, 0x1E, 0x2A)
         } else {
-            PRINT
+            print
         };
         frame.stroke(
             &Path::line(
@@ -198,7 +198,7 @@ fn draw_reserve_scale(frame: &mut Frame, g: &Geom) {
         polar(c, s * 1.22, reserve_angle(0.0)),
         r * 0.045,
         fonts::DIAL_ROMAN,
-        PRINT,
+        print,
     );
     label(
         frame,
@@ -206,7 +206,7 @@ fn draw_reserve_scale(frame: &mut Frame, g: &Geom) {
         polar(c, s * 1.25, reserve_angle(1.0)),
         r * 0.045,
         fonts::DIAL_ROMAN,
-        PRINT,
+        print,
     );
     label(
         frame,
@@ -214,12 +214,12 @@ fn draw_reserve_scale(frame: &mut Frame, g: &Geom) {
         Point::new(c.x, c.y + s * 0.42),
         r * 0.030,
         fonts::DIAL_ROMAN,
-        rgba(PRINT, 0.75),
+        rgba(print, 0.75),
     );
 }
 
 pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
-    let case = ctx.case_metal(ROSE_GOLD);
+    let hands = ctx.hand_metal(ctx.case_metal(ROSE_GOLD));
     let g = Geom::new(frame.size());
     let r = g.dial;
     let a = &ctx.angles;
@@ -242,10 +242,10 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         r,
         0.005,
         reserve_angle(reserve),
-        case,
+        hands,
         |f, c, lit| hand.draw(f, c, lit),
     );
-    draw_metal_cap(frame, pc, s * 0.10, case);
+    draw_metal_cap(frame, pc, s * 0.10, hands);
 
     // Small seconds.
     let sc = g.at(0.0, SECONDS_Y);
@@ -256,10 +256,10 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         r,
         0.006,
         a.second as f32,
-        case.dark,
+        hands.dark,
         |f, c, _| draw_sub_seconds(f, ss, c),
     );
-    draw_metal_cap(frame, sc, ss * 0.10, case);
+    draw_metal_cap(frame, sc, ss * 0.10, hands);
 
     // Time.
     let tc = g.at(0.0, TIME_Y);
@@ -278,12 +278,12 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         head_len: t * 0.28,
         tail: t * 0.14,
     };
-    metal_hand(frame, tc, r, 0.012, a.hour as f32, case, |f, c, lit| {
+    metal_hand(frame, tc, r, 0.012, a.hour as f32, hands, |f, c, lit| {
         hour.draw(f, c, lit)
     });
-    metal_hand(frame, tc, r, 0.018, a.minute as f32, case, |f, c, lit| {
+    metal_hand(frame, tc, r, 0.018, a.minute as f32, hands, |f, c, lit| {
         minute.draw(f, c, lit)
     });
-    draw_metal_cap(frame, tc, t * 0.05, case);
+    draw_metal_cap(frame, tc, t * 0.05, hands);
     draw_glare(frame, &g);
 }

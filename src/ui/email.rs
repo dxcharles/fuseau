@@ -15,6 +15,7 @@ const ENAMEL_CENTER: Color = rgb(0xFB, 0xF9, 0xF3);
 const ENAMEL_EDGE: Color = rgb(0xEC, 0xE7, 0xDB);
 
 pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
+    let ink = ctx.print(INK);
     let case = ctx.case_metal(ROSE_GOLD);
     let g = Geom::new(frame.size());
     let r = g.dial;
@@ -23,7 +24,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     radial_disc(frame, g.c, r, ENAMEL_EDGE, ENAMEL_CENTER);
     inner_shadow(frame, g.c, r, r * 0.008, 0.10);
 
-    draw_minute_track(frame, &g);
+    draw_minute_track(frame, &g, ink);
     for n in 1..=12 {
         let a = n as f32 / 12.0 * TAU;
         // Wide numerals sit slightly further in so they clear the track.
@@ -34,7 +35,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
             g.polar(radius, a),
             r * 0.19,
             fonts::DIAL_ITALIC,
-            INK,
+            ink,
         );
     }
 
@@ -44,7 +45,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
         g.at(0.0, -0.40),
         r * 0.15,
         fonts::DIAL_ITALIC,
-        INK,
+        ink,
     );
     label(
         frame,
@@ -52,24 +53,24 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
         g.at(0.0, -0.28),
         r * 0.048,
         fonts::DIAL_ROMAN,
-        rgba(INK, 0.75),
+        rgba(ink, 0.75),
     );
 
     draw_date_window(frame, &g, ctx.reading.day_of_month());
     draw_day_night(frame, &g, ctx.reading.is_day(), case);
 }
 
-fn draw_minute_track(frame: &mut Frame, g: &Geom) {
+fn draw_minute_track(frame: &mut Frame, g: &Geom, ink: Color) {
     let r = g.dial;
     let track = r * 0.915;
     for i in 0..60 {
         let a = i as f32 / 60.0 * TAU;
         if i % 15 == 0 {
-            frame.fill(&diamond(g.c, track, a, r * 0.050, r * 0.024), INK);
+            frame.fill(&diamond(g.c, track, a, r * 0.050, r * 0.024), ink);
         } else if i % 5 == 0 {
-            frame.fill(&star(g.polar(track, a), r * 0.020, a), INK);
+            frame.fill(&star(g.polar(track, a), r * 0.020, a), ink);
         } else {
-            frame.fill(&star(g.polar(track, a), r * 0.012, a), rgba(INK, 0.85));
+            frame.fill(&star(g.polar(track, a), r * 0.012, a), rgba(ink, 0.85));
         }
     }
 }
@@ -113,20 +114,21 @@ fn draw_day_night(frame: &mut Frame, g: &Geom, is_day: bool, case: Metal) {
 }
 
 pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
+    let (blued, glint) = (ctx.hand_color(BLUED), ctx.hand_glint());
     let g = Geom::new(frame.size());
     let r = g.dial;
     let a = &ctx.angles;
     let (hour, minute) = (Pomme::hour(r), Pomme::minute(r, 0.86));
 
-    with_shadow(frame, g.c, r, 0.010, a.hour as f32, BLUED, |f, c, lit| {
-        hour.draw(f, c, lit)
+    with_shadow(frame, g.c, r, 0.010, a.hour as f32, blued, |f, c, lit| {
+        hour.draw(f, c, lit.then_some(glint))
     });
-    with_shadow(frame, g.c, r, 0.016, a.minute as f32, BLUED, |f, c, lit| {
-        minute.draw(f, c, lit)
+    with_shadow(frame, g.c, r, 0.016, a.minute as f32, blued, |f, c, lit| {
+        minute.draw(f, c, lit.then_some(glint))
     });
-    with_shadow(frame, g.c, r, 0.024, a.second as f32, BLUED, |f, c, _| {
+    with_shadow(frame, g.c, r, 0.024, a.second as f32, blued, |f, c, _| {
         draw_seconds_hand(f, r, c)
     });
-    draw_cap(frame, g.c, r * 0.036);
+    ctx.hand_cap(frame, g.c, r * 0.036);
     draw_glare(frame, &g);
 }

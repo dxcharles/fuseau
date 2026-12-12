@@ -33,6 +33,7 @@ const NUMERALS: [&str; 12] = [
 ];
 
 pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
+    let ink = ctx.print(INK);
     let case = ctx.case_metal(ROSE_GOLD);
     let g = Geom::new(frame.size());
     let r = g.dial;
@@ -41,23 +42,23 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     frame.fill(&Path::circle(g.c, r), SILVER);
 
     // Outer edge: a beaded border, then a dot for every minute.
-    beads(frame, g.c, r * 0.972, 150, r * 0.0062, rgba(INK, 0.55));
+    beads(frame, g.c, r * 0.972, 150, r * 0.0062, rgba(ink, 0.55));
     for i in 0..60 {
         let a = i as f32 / 60.0 * TAU;
         let size = if i % 5 == 0 { 0.013 } else { 0.0075 };
-        frame.fill(&Path::circle(g.polar(r * 0.932, a), r * size), INK);
+        frame.fill(&Path::circle(g.polar(r * 0.932, a), r * size), ink);
     }
 
-    draw_chapter_ring(frame, &g);
+    draw_chapter_ring(frame, &g, ink);
     draw_hobnail(frame, &g);
-    draw_plaque(frame, &g);
+    draw_plaque(frame, &g, ink);
     draw_day_night(frame, &g, ctx.reading.is_day(), case);
-    draw_seconds_dial(frame, &g);
+    draw_seconds_dial(frame, &g, ink);
     inner_shadow(frame, g.c, r, r * 0.008, 0.10);
 }
 
 /// Circular-grained satin ring carrying the hours.
-fn draw_chapter_ring(frame: &mut Frame, g: &Geom) {
+fn draw_chapter_ring(frame: &mut Frame, g: &Geom, ink: Color) {
     let r = g.dial;
     let (inner, outer) = (r * RING_INNER, r * RING_OUTER);
     let mid = (inner + outer) / 2.0;
@@ -78,12 +79,12 @@ fn draw_chapter_ring(frame: &mut Frame, g: &Geom) {
     frame.stroke(
         &Path::circle(g.c, outer),
         Stroke::default()
-            .with_color(rgba(INK, 0.55))
+            .with_color(rgba(ink, 0.55))
             .with_width(r * 0.004),
     );
     for (i, n) in NUMERALS.iter().enumerate() {
         let a = i as f32 / 12.0 * TAU;
-        radial_label(frame, n, g.c, mid, a, r * 0.135, fonts::DIAL_ROMAN, INK);
+        radial_label(frame, n, g.c, mid, a, r * 0.135, fonts::DIAL_ROMAN, ink);
     }
 }
 
@@ -146,7 +147,7 @@ fn draw_hobnail(frame: &mut Frame, g: &Geom) {
 }
 
 /// The signature plaque under 12: a satin banner following the ring.
-fn draw_plaque(frame: &mut Frame, g: &Geom) {
+fn draw_plaque(frame: &mut Frame, g: &Geom, ink: Color) {
     let r = g.dial;
     let (lo, hi, half) = (r * 0.455, r * 0.585, 0.40);
     const STEPS: usize = 24;
@@ -167,7 +168,7 @@ fn draw_plaque(frame: &mut Frame, g: &Geom) {
     frame.stroke(
         &banner,
         Stroke::default()
-            .with_color(rgba(INK, 0.6))
+            .with_color(rgba(ink, 0.6))
             .with_width(r * 0.005),
     );
     label(
@@ -176,7 +177,7 @@ fn draw_plaque(frame: &mut Frame, g: &Geom) {
         g.at(0.0, -0.512),
         r * 0.074,
         fonts::DIAL_ROMAN,
-        INK,
+        ink,
     );
 }
 
@@ -197,7 +198,7 @@ fn draw_day_night(frame: &mut Frame, g: &Geom, is_day: bool, case: Metal) {
 
 /// Small seconds, set off-centre: a basket-weave middle inside a satin
 /// track.
-fn draw_seconds_dial(frame: &mut Frame, g: &Geom) {
+fn draw_seconds_dial(frame: &mut Frame, g: &Geom, ink: Color) {
     let r = g.dial;
     let c = g.at(SECONDS_X, SECONDS_Y);
     let s = r * SECONDS_R;
@@ -248,17 +249,17 @@ fn draw_seconds_dial(frame: &mut Frame, g: &Geom) {
             .with_width(s * 0.28),
     );
     let thin = Stroke::default()
-        .with_color(rgba(INK, 0.6))
+        .with_color(rgba(ink, 0.6))
         .with_width(r * 0.0035);
     frame.stroke(&Path::circle(c, s * 0.72), thin);
     for i in 0..60 {
         let a = i as f32 / 60.0 * TAU;
         if i % 5 == 0 {
-            frame.fill(&Path::circle(polar(c, s * 0.86, a), s * 0.032), INK);
+            frame.fill(&Path::circle(polar(c, s * 0.86, a), s * 0.032), ink);
         } else {
             frame.stroke(
                 &Path::line(polar(c, s * 0.81, a), polar(c, s * 0.91, a)),
-                Stroke::default().with_color(INK).with_width(s * 0.013),
+                Stroke::default().with_color(ink).with_width(s * 0.013),
             );
         }
     }
@@ -267,6 +268,7 @@ fn draw_seconds_dial(frame: &mut Frame, g: &Geom) {
 }
 
 pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
+    let (blued, glint) = (ctx.hand_color(BLUED), ctx.hand_glint());
     let g = Geom::new(frame.size());
     let r = g.dial;
     let a = &ctx.angles;
@@ -274,18 +276,18 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let s = r * SECONDS_R;
     let sc = g.at(SECONDS_X, SECONDS_Y);
     let seconds = Pomme::sub(s);
-    with_shadow(frame, sc, r, 0.006, a.second as f32, BLUED, |f, c, lit| {
-        seconds.draw(f, c, lit)
+    with_shadow(frame, sc, r, 0.006, a.second as f32, blued, |f, c, lit| {
+        seconds.draw(f, c, lit.then_some(glint))
     });
-    draw_cap(frame, sc, s * 0.085);
+    ctx.hand_cap(frame, sc, s * 0.085);
 
     let (hour, minute) = (Pomme::hour(r), Pomme::minute(r, 0.88));
-    with_shadow(frame, g.c, r, 0.010, a.hour as f32, BLUED, |f, c, lit| {
-        hour.draw(f, c, lit)
+    with_shadow(frame, g.c, r, 0.010, a.hour as f32, blued, |f, c, lit| {
+        hour.draw(f, c, lit.then_some(glint))
     });
-    with_shadow(frame, g.c, r, 0.016, a.minute as f32, BLUED, |f, c, lit| {
-        minute.draw(f, c, lit)
+    with_shadow(frame, g.c, r, 0.016, a.minute as f32, blued, |f, c, lit| {
+        minute.draw(f, c, lit.then_some(glint))
     });
-    draw_cap(frame, g.c, r * 0.040);
+    ctx.hand_cap(frame, g.c, r * 0.040);
     draw_glare(frame, &g);
 }

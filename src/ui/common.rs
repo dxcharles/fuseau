@@ -11,8 +11,28 @@ use iced::{Color, Font, Pixels, Point, Size, Vector};
 // ---------------------------------------------------------------- palette
 
 pub const INK: Color = rgb(0x1E, 0x1D, 0x24);
-pub const BLUED: Color = rgb(0x1B, 0x26, 0x6E);
-pub const BLUED_LIGHT: Color = rgb(0x4A, 0x62, 0xC8);
+/// Steel heat-blued to cornflower: a saturated royal blue in the light…
+pub const BLUED: Color = rgb(0x1E, 0x3A, 0xA6);
+/// …flashing brighter where a polished surface faces it…
+pub const BLUED_LIGHT: Color = rgb(0x5E, 0x8B, 0xF2);
+/// …and falling to an inky violet-black where it turns away.
+pub const BLUED_DARK: Color = rgb(0x0B, 0x12, 0x40);
+
+/// Heat-blued steel, as a finish for hands.
+pub const BLUED_STEEL: Metal = Metal {
+    light: BLUED_LIGHT,
+    mid: BLUED,
+    dark: BLUED_DARK,
+    bezel: BLUED,
+};
+
+/// Black-lacquered or oxidised steel.
+pub const BLACK_STEEL: Metal = Metal {
+    light: rgb(0x6A, 0x6C, 0x73),
+    mid: rgb(0x1E, 0x1E, 0x22),
+    dark: rgb(0x08, 0x08, 0x0A),
+    bezel: rgb(0x1E, 0x1E, 0x22),
+};
 
 pub const fn rgb(r: u8, g: u8, b: u8) -> Color {
     Color::from_rgb8(r, g, b)
@@ -32,7 +52,7 @@ pub fn lerp(a: Color, b: Color, t: f32) -> Color {
 }
 
 /// Case metal, lit from the top left.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Metal {
     pub light: Color,
     pub mid: Color,
@@ -283,7 +303,8 @@ pub struct Pomme {
 }
 
 impl Pomme {
-    pub fn draw(&self, frame: &mut Frame, color: Color, highlight: bool) {
+    /// `glint`: the polished flank catching the light; None for shadows.
+    pub fn draw(&self, frame: &mut Frame, color: Color, glint: Option<Color>) {
         let ring_lo = self.ring_at - self.ring_radius + self.ring_width * 0.3;
         let ring_hi = self.ring_at + self.ring_radius - self.ring_width * 0.3;
         let shaft = Path::new(|b| {
@@ -312,14 +333,14 @@ impl Pomme {
         );
         frame.fill(&Path::circle(Point::ORIGIN, self.base_width * 1.1), color);
 
-        if highlight {
+        if let Some(glint) = glint {
             frame.stroke(
                 &Path::line(
                     Point::new(-self.base_width * 0.12, 0.0),
                     Point::new(-self.tip_width * 0.12, -ring_lo),
                 ),
                 Stroke::default()
-                    .with_color(rgba(BLUED_LIGHT, 0.7))
+                    .with_color(rgba(glint, 0.7))
                     .with_width(self.tip_width * 0.35)
                     .with_line_cap(LineCap::Round),
             );

@@ -21,6 +21,12 @@ pub struct WatchConfig {
     /// Case metal override; None uses the global case metal.
     #[serde(default)]
     pub case: Option<String>,
+    /// Finish of the hands; None leaves them as the face was designed.
+    #[serde(default)]
+    pub hands: Option<String>,
+    /// Finish of the dial lettering; None leaves it as designed.
+    #[serde(default)]
+    pub lettering: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -51,6 +57,12 @@ pub struct Settings {
     /// Case metal override for the home watch.
     #[serde(default)]
     pub home_case: Option<String>,
+    /// Finish of the home watch's hands.
+    #[serde(default)]
+    pub home_hands: Option<String>,
+    /// Finish of the home watch's dial lettering.
+    #[serde(default)]
+    pub home_lettering: Option<String>,
     /// How solid the window background is: 1 opaque, lower lets the
     /// desktop show through around the watches.
     #[serde(default = "default_opacity")]
@@ -143,6 +155,8 @@ impl Settings {
                 label: None,
                 face: None,
                 case: None,
+                hands: None,
+                lettering: None,
             })
             .collect();
         Self {
@@ -155,6 +169,8 @@ impl Settings {
             theme: default_theme(),
             case: default_case(),
             home_case: None,
+            home_hands: None,
+            home_lettering: None,
             opacity: default_opacity(),
         }
     }

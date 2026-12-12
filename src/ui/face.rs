@@ -14,10 +14,16 @@ use crate::movement::HandAngles;
 use crate::time::Reading;
 use std::time::Instant;
 
-use super::common::{Metal, PLATINUM, ROSE_GOLD, YELLOW_GOLD};
+use super::common::{
+    BLACK_STEEL, BLUED_LIGHT, BLUED_STEEL, PLATINUM, ROSE_GOLD, YELLOW_GOLD, draw_cap,
+    draw_metal_cap, lerp,
+};
 use super::{
     aviateur, bauhaus, email, grand, guilloche, nuit, octogone, opaline, plongeur, quantieme,
 };
+use iced::{Color, Point};
+
+pub use super::common::Metal;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FaceKind {
@@ -182,10 +188,80 @@ impl std::fmt::Display for CaseMetal {
     }
 }
 
+/// The finish of a watch's hands, or of the lettering printed on its dial.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Finish {
+    /// As the face was designed.
+    #[default]
+    Original,
+    Blued,
+    Black,
+    Gold,
+    RoseGold,
+}
+
+impl Finish {
+    pub const ALL: [Finish; 5] = [
+        Finish::Original,
+        Finish::Blued,
+        Finish::Black,
+        Finish::Gold,
+        Finish::RoseGold,
+    ];
+
+    /// The finishes offered for lettering: blued print reads poorly.
+    pub const LETTERING: [Finish; 4] = [
+        Finish::Original,
+        Finish::Black,
+        Finish::Gold,
+        Finish::RoseGold,
+    ];
+
+    /// Stable id stored in settings.
+    pub fn id(self) -> &'static str {
+        match self {
+            Finish::Original => "original",
+            Finish::Blued => "blued",
+            Finish::Black => "black",
+            Finish::Gold => "gold",
+            Finish::RoseGold => "rose-gold",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|f| f.id() == id)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Finish::Original => "Original",
+            Finish::Blued => "Blued steel",
+            Finish::Black => "Black",
+            Finish::Gold => "Gold",
+            Finish::RoseGold => "Rose gold",
+        }
+    }
+
+    /// None: leave the face its own.
+    pub fn metal(self) -> Option<Metal> {
+        match self {
+            Finish::Original => None,
+            Finish::Blued => Some(BLUED_STEEL),
+            Finish::Black => Some(BLACK_STEEL),
+            Finish::Gold => Some(YELLOW_GOLD),
+            Finish::RoseGold => Some(ROSE_GOLD),
+        }
+    }
+}
+
 /// Everything a face can show at one instant.
 pub struct Context<'a> {
     /// The user's choice of case metal; None keeps the face's own.
     pub case: Option<Metal>,
+    /// The user's choice of finish for the hands.
+    pub hands: Finish,
+    /// The user's choice of finish for numerals, tracks and printed text.
+    pub lettering: Finish,
     pub reading: &'a Reading,
     pub angles: HandAngles,
     pub calendar: Calendar,
@@ -200,6 +276,59 @@ impl Context<'_> {
     /// The metal to draw the case in, given the one the face was designed in.
     pub fn case_metal(&self, designed: Metal) -> Metal {
         self.case.unwrap_or(designed)
+    }
+
+    /// The metal of faceted hands, given the one the face was designed in.
+    pub fn hand_metal(&self, designed: Metal) -> Metal {
+        self.hands.metal().unwrap_or(designed)
+    }
+
+    /// The colour of flat hands, given the one the face was designed in.
+    pub fn hand_color(&self, designed: Color) -> Color {
+        self.hands.metal().map_or(designed, |m| m.mid)
+    }
+
+    /// The light caught by the polished flank of a flat hand. Flat hands
+    /// are blued steel unless the user chose otherwise.
+    pub fn hand_glint(&self) -> Color {
+        self.hands.metal().map_or(BLUED_LIGHT, |m| m.light)
+    }
+
+    /// The cap over the pivot of hands designed in blued steel.
+    pub fn hand_cap(&self, frame: &mut Frame, at: Point, radius: f32) {
+        match self.hands.metal() {
+            None => draw_cap(frame, at, radius),
+            Some(metal) => draw_metal_cap(frame, at, radius, metal),
+        }
+    }
+
+    /// How far a hand's luminous panel is inset from its edges (0..1),
+    /// given the inset it was designed with. A chosen finish gets a slim
+    /// panel, so the hand reads in that finish and not as lume.
+    pub fn lume_inset(&self, designed: f32) -> f32 {
+        match self.hands {
+            Finish::Original => designed,
+            _ => 0.5 + designed / 2.0,
+        }
+    }
+
+    /// The colour of lettering, given the one the face was designed in.
+    /// A chosen finish is lightened on a dark dial and deepened on a light
+    /// one, as gilt print would be to stay legible.
+    pub fn print(&self, designed: Color) -> Color {
+        let Some(m) = self.lettering.metal() else {
+            return designed;
+        };
+        let on_dark = designed.r + designed.g + designed.b > 1.5;
+        let tone = if on_dark {
+            lerp(m.mid, m.light, 0.8)
+        } else {
+            lerp(m.mid, m.dark, 0.5)
+        };
+        Color {
+            a: designed.a,
+            ..tone
+        }
     }
 }
 

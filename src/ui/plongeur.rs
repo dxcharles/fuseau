@@ -24,6 +24,7 @@ const RED: Color = rgb(0xD2, 0x3A, 0x34);
 const OPENING: f32 = 0.775;
 
 pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
+    let print = ctx.print(PRINT);
     let case = ctx.case_metal(STEEL);
     let g = Geom::new(frame.size());
     let r = g.dial * OPENING;
@@ -43,7 +44,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
         };
         frame.stroke(
             &Path::line(g.polar(r * inner, a), g.polar(r * 0.975, a)),
-            Stroke::default().with_color(PRINT).with_width(r * width),
+            Stroke::default().with_color(print).with_width(r * width),
         );
     }
 
@@ -89,7 +90,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
         g.at(0.0, -0.36 * OPENING),
         r * 0.125,
         fonts::DIAL_ITALIC,
-        PRINT,
+        print,
     );
     label(
         frame,
@@ -97,7 +98,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
         g.at(0.0, -0.255 * OPENING),
         r * 0.044,
         fonts::DIAL_ROMAN,
-        rgba(PRINT, 0.8),
+        rgba(print, 0.8),
     );
     label(
         frame,
@@ -211,6 +212,8 @@ struct Sword {
     length: f32,
     width: f32,
     tail: f32,
+    /// Inset of the luminous panel from the blade's edges, 0..1.
+    lume: f32,
 }
 
 impl Sword {
@@ -231,7 +234,7 @@ impl Sword {
         frame.fill(&self.outline(0.0), color);
         frame.fill(&Path::circle(Point::ORIGIN, self.width * 0.55), color);
         if lit {
-            frame.fill(&self.outline(0.42), LUME);
+            frame.fill(&self.outline(self.lume), LUME);
         }
     }
 }
@@ -253,17 +256,20 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let g = Geom::new(frame.size());
     let r = g.dial * OPENING;
     let a = &ctx.angles;
-    let metal = WHITE_GOLD.mid;
+    let metal = ctx.hand_color(WHITE_GOLD.mid);
+    let lume = ctx.lume_inset(0.42);
 
     let hour = Sword {
         length: r * 0.52,
         width: r * 0.125,
         tail: r * 0.08,
+        lume,
     };
     let minute = Sword {
         length: r * 0.86,
         width: r * 0.095,
         tail: r * 0.10,
+        lume,
     };
     with_shadow(frame, g.c, r, 0.012, a.hour as f32, metal, |f, c, lit| {
         hour.draw(f, c, lit)
@@ -274,6 +280,6 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     with_shadow(frame, g.c, r, 0.024, a.second as f32, metal, |f, c, lit| {
         lollipop(f, r, c, lit)
     });
-    draw_metal_cap(frame, g.c, r * 0.040, WHITE_GOLD);
+    draw_metal_cap(frame, g.c, r * 0.040, ctx.hand_metal(WHITE_GOLD));
     draw_glare(frame, &Geom { dial: r, ..g });
 }

@@ -18,6 +18,7 @@ const FLECK_WARM: Color = rgb(0xFF, 0xE9, 0xC4);
 const FLECK_COLD: Color = rgb(0xD6, 0xE4, 0xFF);
 
 pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
+    let print = ctx.print(PRINT);
     let case = ctx.case_metal(WHITE_GOLD);
     let g = Geom::new(frame.size());
     let r = g.dial;
@@ -33,7 +34,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
             let a = i as f32 / 60.0 * TAU;
             frame.fill(
                 &Path::circle(g.polar(r * 0.935, a), r * 0.0065),
-                rgba(PRINT, 0.8),
+                rgba(print, 0.8),
             );
         }
     }
@@ -65,7 +66,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
         g.at(0.0, -0.38),
         r * 0.13,
         fonts::DIAL_ITALIC,
-        PRINT,
+        print,
     );
     label(
         frame,
@@ -73,7 +74,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
         g.at(0.0, -0.27),
         r * 0.042,
         fonts::DIAL_ROMAN,
-        rgba(PRINT, 0.75),
+        rgba(print, 0.75),
     );
     day_night_aperture(
         frame,
@@ -113,7 +114,7 @@ fn draw_aventurine(frame: &mut Frame, g: &Geom) {
 }
 
 pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
-    let case = ctx.case_metal(WHITE_GOLD);
+    let hands = ctx.hand_metal(ctx.case_metal(WHITE_GOLD));
     let g = Geom::new(frame.size());
     let r = g.dial;
     let a = &ctx.angles;
@@ -128,10 +129,10 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         width: r * 0.056,
         tail: r * 0.07,
     };
-    metal_hand(frame, g.c, r, 0.012, a.hour as f32, case, |f, c, lit| {
+    metal_hand(frame, g.c, r, 0.012, a.hour as f32, hands, |f, c, lit| {
         hour.draw(f, c, lit)
     });
-    metal_hand(frame, g.c, r, 0.018, a.minute as f32, case, |f, c, lit| {
+    metal_hand(frame, g.c, r, 0.018, a.minute as f32, hands, |f, c, lit| {
         minute.draw(f, c, lit)
     });
     with_shadow(
@@ -140,9 +141,9 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         r,
         0.024,
         a.second as f32,
-        case.mid,
+        hands.mid,
         |f, c, _| draw_seconds_hand(f, r, c),
     );
-    draw_metal_cap(frame, g.c, r * 0.030, case);
+    draw_metal_cap(frame, g.c, r * 0.030, hands);
     draw_glare(frame, &g);
 }

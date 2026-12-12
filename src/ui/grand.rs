@@ -50,6 +50,8 @@ fn date_angle(day: u8) -> f32 {
 // =================================================================== dial
 
 pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
+    let (blued, glint) = (ctx.hand_color(BLUED), ctx.hand_glint());
+    let ink = ctx.print(INK);
     let g = Geom::new(frame.size());
     let r = g.dial;
 
@@ -60,8 +62,8 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     radial_disc(frame, g.c, r, SILVER_EDGE, SILVER_MID);
     inner_shadow(frame, g.c, r, r * 0.008, 0.12);
     draw_guilloche(frame, &g);
-    draw_railway_track(frame, &g);
-    draw_roman_numerals(frame, &g);
+    draw_railway_track(frame, &g, ink);
+    draw_roman_numerals(frame, &g, ink);
 
     label(
         frame,
@@ -69,7 +71,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
         g.at(0.0, -0.12),
         r * 0.10,
         fonts::DIAL_ITALIC,
-        INK,
+        ink,
     );
     label(
         frame,
@@ -77,7 +79,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
         g.at(0.0, 0.12),
         r * 0.032,
         fonts::DIAL_ROMAN,
-        rgba(INK, 0.8),
+        rgba(ink, 0.8),
     );
 
     let cal = &ctx.calendar;
@@ -85,8 +87,8 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     let date_sub = g.at(SUB_X, 0.0);
     draw_subdial_base(frame, day_sub, r * SUB_R, r);
     draw_subdial_base(frame, date_sub, r * SUB_R, r);
-    draw_weekday_scale(frame, day_sub, r * SUB_R);
-    draw_date_scale(frame, date_sub, r * SUB_R);
+    draw_weekday_scale(frame, day_sub, r * SUB_R, ink);
+    draw_date_scale(frame, date_sub, r * SUB_R, ink);
     sub_window(frame, day_sub, r * SUB_R, MONTHS[cal.month as usize - 1]);
     let leap = match cal.leap_cycle {
         0 => "BISS.".to_string(),
@@ -107,8 +109,8 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
         r,
         0.006,
         weekday_angle(cal.weekday),
-        BLUED,
-        |f, c, lit| hand.draw(f, c, lit),
+        blued,
+        |f, c, lit| hand.draw(f, c, lit.then_some(glint)),
     );
     with_shadow(
         frame,
@@ -116,11 +118,11 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
         r,
         0.006,
         date_angle(cal.day),
-        BLUED,
-        |f, c, lit| hand.draw(f, c, lit),
+        blued,
+        |f, c, lit| hand.draw(f, c, lit.then_some(glint)),
     );
-    draw_cap(frame, day_sub, s * 0.10);
-    draw_cap(frame, date_sub, s * 0.10);
+    ctx.hand_cap(frame, day_sub, s * 0.10);
+    ctx.hand_cap(frame, date_sub, s * 0.10);
 }
 
 /// Engine-turned centre: a radiating wave pattern, cut so fine that it
@@ -162,11 +164,11 @@ fn draw_guilloche(frame: &mut Frame, g: &Geom) {
     );
 }
 
-fn draw_railway_track(frame: &mut Frame, g: &Geom) {
+fn draw_railway_track(frame: &mut Frame, g: &Geom, ink: Color) {
     let r = g.dial;
     let (inner, outer) = (r * 0.915, r * 0.96);
     let thin = Stroke::default()
-        .with_color(rgba(INK, 0.8))
+        .with_color(rgba(ink, 0.8))
         .with_width(r * 0.004);
     frame.stroke(&Path::circle(g.c, inner), thin);
     frame.stroke(&Path::circle(g.c, outer), thin);
@@ -175,7 +177,7 @@ fn draw_railway_track(frame: &mut Frame, g: &Geom) {
         if i % 5 == 0 {
             frame.fill(
                 &diamond(g.c, (inner + outer) / 2.0, a, r * 0.05, r * 0.018),
-                INK,
+                ink,
             );
         } else {
             frame.stroke(&Path::line(g.polar(inner, a), g.polar(outer, a)), thin);
@@ -183,7 +185,7 @@ fn draw_railway_track(frame: &mut Frame, g: &Geom) {
     }
 }
 
-fn draw_roman_numerals(frame: &mut Frame, g: &Geom) {
+fn draw_roman_numerals(frame: &mut Frame, g: &Geom, ink: Color) {
     const NUMERALS: [&str; 12] = [
         "XII", "I", "II", "III", "IIII", "V", "VI", "VII", "VIII", "IX", "X", "XI",
     ];
@@ -196,7 +198,7 @@ fn draw_roman_numerals(frame: &mut Frame, g: &Geom) {
             g.polar(r * 0.82, a),
             r * 0.095,
             fonts::DIAL_ROMAN,
-            INK,
+            ink,
         );
     }
 }
@@ -222,7 +224,7 @@ fn draw_subdial_base(frame: &mut Frame, c: Point, s: f32, r: f32) {
     );
 }
 
-fn draw_weekday_scale(frame: &mut Frame, c: Point, s: f32) {
+fn draw_weekday_scale(frame: &mut Frame, c: Point, s: f32, ink: Color) {
     for (i, day) in WEEKDAYS.iter().enumerate() {
         let a = weekday_angle(i as u8);
         label(
@@ -231,13 +233,13 @@ fn draw_weekday_scale(frame: &mut Frame, c: Point, s: f32) {
             polar(c, s * 0.62, a),
             s * 0.20,
             fonts::DIAL_ROMAN,
-            INK,
+            ink,
         );
-        frame.fill(&Path::circle(polar(c, s * 0.90, a), s * 0.025), INK);
+        frame.fill(&Path::circle(polar(c, s * 0.90, a), s * 0.025), ink);
     }
 }
 
-fn draw_date_scale(frame: &mut Frame, c: Point, s: f32) {
+fn draw_date_scale(frame: &mut Frame, c: Point, s: f32, ink: Color) {
     for d in 1..=31u8 {
         let a = date_angle(d);
         let major = d == 1 || d % 5 == 0 || d == 31;
@@ -247,7 +249,7 @@ fn draw_date_scale(frame: &mut Frame, c: Point, s: f32) {
                 polar(c, s * if major { 0.97 } else { 0.93 }, a),
             ),
             Stroke::default()
-                .with_color(INK)
+                .with_color(ink)
                 .with_width(s * if major { 0.025 } else { 0.012 }),
         );
         if major && d != 30 {
@@ -257,7 +259,7 @@ fn draw_date_scale(frame: &mut Frame, c: Point, s: f32) {
                 polar(c, s * 0.66, a),
                 s * 0.20,
                 fonts::DIAL_ROMAN,
-                INK,
+                ink,
             );
         }
     }
@@ -430,7 +432,7 @@ fn draw_moon_phase(frame: &mut Frame, g: &Geom, ctx: &Context) {
         Point::new(base.x, base.y + r * 0.12),
         r * 0.032,
         fonts::DIAL_ROMAN,
-        rgba(INK, 0.75),
+        rgba(ctx.print(INK), 0.75),
     );
 }
 
@@ -672,6 +674,7 @@ fn draw_tourbillon(frame: &mut Frame, t: Point, a: f32, tb: &Tourbillon, blur: &
 // ================================================================= moving
 
 pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
+    let (blued, glint) = (ctx.hand_color(BLUED), ctx.hand_glint());
     let g = Geom::new(frame.size());
     let r = g.dial;
 
@@ -679,13 +682,13 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
 
     let a = &ctx.angles;
     let (hour, minute) = (Pomme::hour(r), Pomme::minute(r, 0.90));
-    with_shadow(frame, g.c, r, 0.010, a.hour as f32, BLUED, |f, c, lit| {
-        hour.draw(f, c, lit)
+    with_shadow(frame, g.c, r, 0.010, a.hour as f32, blued, |f, c, lit| {
+        hour.draw(f, c, lit.then_some(glint))
     });
-    with_shadow(frame, g.c, r, 0.016, a.minute as f32, BLUED, |f, c, lit| {
-        minute.draw(f, c, lit)
+    with_shadow(frame, g.c, r, 0.016, a.minute as f32, blued, |f, c, lit| {
+        minute.draw(f, c, lit.then_some(glint))
     });
-    draw_cap(frame, g.c, r * 0.036);
+    ctx.hand_cap(frame, g.c, r * 0.036);
     draw_glare(frame, &g);
 }
 

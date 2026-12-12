@@ -14,7 +14,7 @@ use iced::{Color, Point, Size};
 use super::common::*;
 use super::face::Context;
 use super::fonts;
-use crate::complications::weekly_power_reserve;
+use crate::complications::eight_day_reserve;
 
 const DIAL_CENTER: Color = rgb(0x1E, 0x1F, 0x23);
 const DIAL_EDGE: Color = rgb(0x0B, 0x0C, 0x0E);
@@ -36,6 +36,7 @@ fn reserve_angle(fraction: f32) -> f32 {
 }
 
 pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
+    let (print, lume) = (ctx.print(PRINT), ctx.print(LUME));
     let case = ctx.case_metal(STEEL);
     let g = Geom::new(frame.size());
     let r = g.dial;
@@ -57,7 +58,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
         }
         frame.stroke(
             &Path::line(g.polar(r * inner, a), g.polar(r * 0.965, a)),
-            Stroke::default().with_color(PRINT).with_width(r * width),
+            Stroke::default().with_color(print).with_width(r * width),
         );
     }
 
@@ -68,11 +69,11 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
         b.line_to(g.polar(r * 0.93, 0.085));
         b.close();
     });
-    frame.fill(&tri, LUME);
+    frame.fill(&tri, lume);
     for side in [-1.0, 1.0] {
         frame.fill(
             &Path::circle(g.polar(r * 0.90, side * 0.16), r * 0.022),
-            LUME,
+            lume,
         );
     }
 
@@ -84,7 +85,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
             g.polar(r * NUMERALS_R, a),
             r * 0.15,
             0.14,
-            LUME,
+            lume,
         );
     }
 
@@ -94,7 +95,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
         g.at(0.0, -0.42),
         r * 0.10,
         fonts::DIAL_ITALIC,
-        PRINT,
+        print,
     );
     label(
         frame,
@@ -102,10 +103,10 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
         g.at(0.0, -0.33),
         r * 0.036,
         fonts::DIAL_ROMAN,
-        rgba(PRINT, 0.7),
+        rgba(print, 0.7),
     );
 
-    draw_reserve_scale(frame, &g);
+    draw_reserve_scale(frame, &g, print);
     day_night_aperture(
         frame,
         g.at(-RESERVE_X, 0.0),
@@ -116,15 +117,15 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     draw_date(frame, &g, ctx.reading.day_of_month(), case);
 }
 
-fn draw_reserve_scale(frame: &mut Frame, g: &Geom) {
+fn draw_reserve_scale(frame: &mut Frame, g: &Geom, print: Color) {
     let r = g.dial;
     let c = g.at(RESERVE_X, 0.0);
     let s = r * RESERVE_R;
-    sunk_subdial(frame, c, s, r, rgb(0x16, 0x17, 0x1A), rgba(PRINT, 0.35));
+    sunk_subdial(frame, c, s, r, rgb(0x16, 0x17, 0x1A), rgba(print, 0.35));
     const DAYS: usize = 8;
     for d in 0..=DAYS {
         let a = reserve_angle(d as f32 / DAYS as f32);
-        let color = if d == 0 { RED } else { PRINT };
+        let color = if d == 0 { RED } else { print };
         frame.stroke(
             &Path::line(polar(c, s * 0.78, a), polar(c, s * 0.94, a)),
             Stroke::default().with_color(color).with_width(s * 0.05),
@@ -136,7 +137,7 @@ fn draw_reserve_scale(frame: &mut Frame, g: &Geom) {
                 polar(c, s * 0.54, a),
                 s * 0.22,
                 0.14,
-                PRINT,
+                print,
             );
         }
     }
@@ -156,7 +157,7 @@ fn draw_reserve_scale(frame: &mut Frame, g: &Geom) {
         Point::new(c.x, c.y + s * 0.62),
         s * 0.15,
         fonts::DIAL_ROMAN,
-        rgba(PRINT, 0.75),
+        rgba(print, 0.75),
     );
 }
 
@@ -184,6 +185,8 @@ struct Propeller {
     length: f32,
     width: f32,
     tail: f32,
+    /// Inset of the luminous panel from the blade's edges, 0..1.
+    lume: f32,
 }
 
 impl Propeller {
@@ -208,13 +211,15 @@ impl Propeller {
         frame.fill(&self.outline(0.0), color);
         frame.fill(&Path::circle(Point::ORIGIN, self.width * 0.28), color);
         if lit {
-            frame.fill(&self.outline(0.38), LUME);
+            frame.fill(&self.outline(self.lume), LUME);
         }
     }
 }
 
 pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
-    let case = ctx.case_metal(STEEL);
+    let cap = ctx.hand_metal(ctx.case_metal(STEEL));
+    let hand = ctx.hand_color(HAND);
+    let lume = ctx.lume_inset(0.38);
     let g = Geom::new(frame.size());
     let r = g.dial;
     let a = &ctx.angles;
@@ -223,11 +228,12 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     // Power reserve.
     let pc = g.at(RESERVE_X, 0.0);
     let s = r * RESERVE_R;
-    let reserve = weekly_power_reserve(ctx.calendar.weekday, rd.hour, rd.minute, rd.seconds) as f32;
+    let reserve = eight_day_reserve(rd.date, rd.hour, rd.minute, rd.seconds) as f32;
     let small = Propeller {
         length: s * 0.80,
         width: s * 0.16,
         tail: s * 0.15,
+        lume,
     };
     with_shadow(
         frame,
@@ -235,30 +241,38 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         r,
         0.005,
         reserve_angle(reserve),
-        HAND,
+        hand,
         |f, c, lit| small.draw(f, c, lit),
     );
-    draw_metal_cap(frame, pc, s * 0.09, case);
+    draw_metal_cap(frame, pc, s * 0.09, cap);
 
     let hour = Propeller {
         length: r * 0.54,
         width: r * 0.105,
         tail: r * 0.08,
+        lume,
     };
     let minute = Propeller {
         length: r * 0.86,
         width: r * 0.085,
         tail: r * 0.10,
+        lume,
     };
-    with_shadow(frame, g.c, r, 0.012, a.hour as f32, HAND, |f, c, lit| {
+    with_shadow(frame, g.c, r, 0.012, a.hour as f32, hand, |f, c, lit| {
         hour.draw(f, c, lit)
     });
-    with_shadow(frame, g.c, r, 0.018, a.minute as f32, HAND, |f, c, lit| {
+    with_shadow(frame, g.c, r, 0.018, a.minute as f32, hand, |f, c, lit| {
         minute.draw(f, c, lit)
     });
-    with_shadow(frame, g.c, r, 0.024, a.second as f32, LUME, |f, c, _| {
-        draw_seconds_hand(f, r, c)
-    });
-    draw_metal_cap(frame, g.c, r * 0.034, case);
+    with_shadow(
+        frame,
+        g.c,
+        r,
+        0.024,
+        a.second as f32,
+        ctx.hand_color(LUME),
+        |f, c, _| draw_seconds_hand(f, r, c),
+    );
+    draw_metal_cap(frame, g.c, r * 0.034, cap);
     draw_glare(frame, &g);
 }

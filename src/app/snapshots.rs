@@ -29,6 +29,8 @@ fn scene() -> App {
             face: Some(face.id().into()),
             label: None,
             case: None,
+            hands: None,
+            lettering: None,
         })
         .collect();
     App::from_settings(

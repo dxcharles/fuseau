@@ -31,7 +31,7 @@ The first build downloads dependencies. City search and timekeeping run offline.
 - Press **Ctrl+K** or **⌘K** to search 34,274 cities. Try `Madras`, `Kathmandu` or `Europe/Paris`. Arrow keys and Enter select a result.
 - The first watch follows the system time zone. Hover over it to choose a home city or switch back to **Use system**. Day labels always compare with the computer’s local date.
 - Drag a watch to reorder it. Escape cancels a drag. After removing a watch, choose **Undo** to restore it.
-- Hover over a watch to set its face or metal. **Face for all** and **Case for all** clear the corresponding individual choices.
+- Hover over a watch to set its face, case metal, and the finish of its hands and lettering. **Face for all** and **Case for all** clear the corresponding individual choices.
 - Choose one of six window themes and three sizes. The opacity slider appears when the renderer reports transparency support.
 
 ## The collection

@@ -21,6 +21,7 @@ const SECONDS_Y: f32 = 0.47;
 const SECONDS_R: f32 = 0.19;
 
 pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
+    let print = ctx.print(PRINT);
     let case = ctx.case_metal(STEEL);
     let g = Geom::new(frame.size());
     let r = g.dial;
@@ -39,7 +40,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
         };
         frame.stroke(
             &Path::line(g.polar(r * inner, a), g.polar(r * 0.965, a)),
-            Stroke::default().with_color(PRINT).with_width(r * width),
+            Stroke::default().with_color(print).with_width(r * width),
         );
     }
 
@@ -57,12 +58,12 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
                 g.polar(r * 0.74, a),
                 r * 0.155,
                 0.062,
-                PRINT,
+                print,
             );
         } else {
             frame.stroke(
                 &Path::line(g.polar(r * 0.66, a), g.polar(r * 0.84, a)),
-                Stroke::default().with_color(PRINT).with_width(r * 0.011),
+                Stroke::default().with_color(print).with_width(r * 0.011),
             );
         }
     }
@@ -73,7 +74,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
         g.at(0.0, -0.33),
         r * 0.105,
         fonts::DIAL_ITALIC,
-        PRINT,
+        print,
     );
     label(
         frame,
@@ -81,7 +82,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
         g.at(0.0, -0.235),
         r * 0.036,
         fonts::DIAL_ROMAN,
-        rgba(PRINT, 0.7),
+        rgba(print, 0.7),
     );
     day_night_aperture(
         frame,
@@ -93,7 +94,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
 
     let sc = g.at(0.0, SECONDS_Y);
     let s = r * SECONDS_R;
-    sunk_subdial(frame, sc, s, r, SUB_BASE, rgba(PRINT, 0.45));
+    sunk_subdial(frame, sc, s, r, SUB_BASE, rgba(print, 0.45));
     for i in 0..60 {
         let a = i as f32 / 60.0 * TAU;
         let (inner, width) = if i % 10 == 0 {
@@ -105,18 +106,25 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
         };
         frame.stroke(
             &Path::line(polar(sc, s * inner, a), polar(sc, s * 0.94, a)),
-            Stroke::default().with_color(PRINT).with_width(s * width),
+            Stroke::default().with_color(print).with_width(s * width),
         );
     }
 }
 
 /// A slender straight hand with a short counterpoise.
-fn baton(frame: &mut Frame, length: f32, tail: f32, width: f32, color: Color, lit: bool) {
+fn baton(
+    frame: &mut Frame,
+    length: f32,
+    tail: f32,
+    width: f32,
+    color: Color,
+    glint: Option<Color>,
+) {
     frame.stroke(
         &Path::line(Point::new(0.0, tail), Point::new(0.0, -length)),
         Stroke::default().with_color(color).with_width(width),
     );
-    if lit {
+    if let Some(glint) = glint {
         // The polished flank of tempered steel.
         frame.stroke(
             &Path::line(
@@ -124,7 +132,7 @@ fn baton(frame: &mut Frame, length: f32, tail: f32, width: f32, color: Color, li
                 Point::new(-width * 0.22, -length * 0.97),
             ),
             Stroke::default()
-                .with_color(rgba(BLUED_LIGHT, 0.75))
+                .with_color(rgba(glint, 0.75))
                 .with_width(width * 0.28)
                 .with_line_cap(LineCap::Round),
         );
@@ -132,23 +140,24 @@ fn baton(frame: &mut Frame, length: f32, tail: f32, width: f32, color: Color, li
 }
 
 pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
+    let (blued, glint) = (ctx.hand_color(BLUED), ctx.hand_glint());
     let g = Geom::new(frame.size());
     let r = g.dial;
     let a = &ctx.angles;
 
     let s = r * SECONDS_R;
     let sc = g.at(0.0, SECONDS_Y);
-    with_shadow(frame, sc, r, 0.006, a.second as f32, BLUED, |f, c, _| {
-        baton(f, s * 0.88, s * 0.24, s * 0.045, c, false);
+    with_shadow(frame, sc, r, 0.006, a.second as f32, blued, |f, c, _| {
+        baton(f, s * 0.88, s * 0.24, s * 0.045, c, None);
         f.fill(&Path::circle(Point::ORIGIN, s * 0.085), c);
     });
 
-    with_shadow(frame, g.c, r, 0.010, a.hour as f32, BLUED, |f, c, lit| {
-        baton(f, r * 0.50, r * 0.10, r * 0.030, c, lit)
+    with_shadow(frame, g.c, r, 0.010, a.hour as f32, blued, |f, c, lit| {
+        baton(f, r * 0.50, r * 0.10, r * 0.030, c, lit.then_some(glint))
     });
-    with_shadow(frame, g.c, r, 0.016, a.minute as f32, BLUED, |f, c, lit| {
-        baton(f, r * 0.84, r * 0.12, r * 0.022, c, lit)
+    with_shadow(frame, g.c, r, 0.016, a.minute as f32, blued, |f, c, lit| {
+        baton(f, r * 0.84, r * 0.12, r * 0.022, c, lit.then_some(glint))
     });
-    draw_cap(frame, g.c, r * 0.032);
+    ctx.hand_cap(frame, g.c, r * 0.032);
     draw_glare(frame, &g);
 }

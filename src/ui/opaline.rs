@@ -20,6 +20,7 @@ const SECONDS_Y: f32 = 0.46;
 const SECONDS_R: f32 = 0.21;
 
 pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
+    let print = ctx.print(PRINT);
     let case = ctx.case_metal(YELLOW_GOLD);
     let g = Geom::new(frame.size());
     let r = g.dial;
@@ -31,7 +32,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     // Printed minute track: fine ticks between two rings.
     let (inner, outer) = (r * 0.925, r * 0.965);
     let thin = Stroke::default()
-        .with_color(rgba(PRINT, 0.75))
+        .with_color(rgba(print, 0.75))
         .with_width(r * 0.0035);
     frame.stroke(&Path::circle(g.c, inner), thin);
     for i in 0..60 {
@@ -67,7 +68,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
         g.at(0.0, -0.36),
         r * 0.12,
         fonts::DIAL_ITALIC,
-        PRINT,
+        print,
     );
     label(
         frame,
@@ -75,7 +76,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
         g.at(0.0, -0.26),
         r * 0.040,
         fonts::DIAL_ROMAN,
-        rgba(PRINT, 0.75),
+        rgba(print, 0.75),
     );
     day_night_aperture(
         frame,
@@ -87,12 +88,13 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
 
     let sc = g.at(0.0, SECONDS_Y);
     let s = r * SECONDS_R;
-    sunk_subdial(frame, sc, s, r, SUB_BASE, rgba(PRINT, 0.5));
-    seconds_scale(frame, sc, s, PRINT);
+    sunk_subdial(frame, sc, s, r, SUB_BASE, rgba(print, 0.5));
+    seconds_scale(frame, sc, s, print);
 }
 
 pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let case = ctx.case_metal(YELLOW_GOLD);
+    let hands = ctx.hand_metal(case);
     let g = Geom::new(frame.size());
     let r = g.dial;
     let a = &ctx.angles;
@@ -105,10 +107,10 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         r,
         0.006,
         a.second as f32,
-        case.dark,
+        hands.dark,
         |f, c, _| draw_sub_seconds(f, s, c),
     );
-    draw_metal_cap(frame, sc, s * 0.09, case);
+    draw_metal_cap(frame, sc, s * 0.09, hands);
 
     let hour = Dauphine {
         length: r * 0.58,
@@ -120,12 +122,12 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         width: r * 0.052,
         tail: r * 0.10,
     };
-    metal_hand(frame, g.c, r, 0.012, a.hour as f32, case, |f, c, lit| {
+    metal_hand(frame, g.c, r, 0.012, a.hour as f32, hands, |f, c, lit| {
         hour.draw(f, c, lit)
     });
-    metal_hand(frame, g.c, r, 0.018, a.minute as f32, case, |f, c, lit| {
+    metal_hand(frame, g.c, r, 0.018, a.minute as f32, hands, |f, c, lit| {
         minute.draw(f, c, lit)
     });
-    draw_metal_cap(frame, g.c, r * 0.030, case);
+    draw_metal_cap(frame, g.c, r * 0.030, hands);
     draw_glare(frame, &g);
 }

@@ -32,6 +32,7 @@ fn octagon(center: Point, radius: f32) -> Path {
 }
 
 pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
+    let print = ctx.print(PRINT);
     let case = ctx.case_metal(STEEL);
     let g = Geom::new(frame.size());
     let r = g.dial * OPENING;
@@ -76,7 +77,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
         let width = if i % 5 == 0 { 0.012 } else { 0.006 };
         frame.stroke(
             &Path::line(g.polar(r * 0.925, a), g.polar(r * 0.975, a)),
-            Stroke::default().with_color(PRINT).with_width(r * width),
+            Stroke::default().with_color(print).with_width(r * width),
         );
     }
     inner_shadow(frame, g.c, r, r * 0.012, 0.35);
@@ -101,7 +102,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
         g.at(0.0, -0.36 * OPENING),
         r * 0.125,
         fonts::DIAL_ITALIC,
-        PRINT,
+        print,
     );
     label(
         frame,
@@ -109,7 +110,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
         g.at(0.0, -0.255 * OPENING),
         r * 0.042,
         fonts::DIAL_ROMAN,
-        rgba(PRINT, 0.8),
+        rgba(print, 0.8),
     );
     day_night_aperture(
         frame,
@@ -229,8 +230,9 @@ fn marker(frame: &mut Frame, g: &Geom, radius: f32, angle: f32, len: f32, width:
     );
 }
 
-/// A round-ended baton hand: white gold around a luminous strip.
-fn baton(frame: &mut Frame, length: f32, tail: f32, width: f32, color: Color, lit: bool) {
+/// A round-ended baton hand: white gold around a luminous strip. `lume` is
+/// the strip's inset from the hand's edges (0..1); None for shadows.
+fn baton(frame: &mut Frame, length: f32, tail: f32, width: f32, color: Color, lume: Option<f32>) {
     let stroke = |c: Color, w: f32| {
         Stroke::default()
             .with_color(c)
@@ -241,7 +243,7 @@ fn baton(frame: &mut Frame, length: f32, tail: f32, width: f32, color: Color, li
         &Path::line(Point::new(0.0, tail), Point::new(0.0, -length)),
         stroke(color, width),
     );
-    if lit {
+    if let Some(inset) = lume {
         frame.stroke(
             &Path::line(
                 Point::new(-width * 0.36, tail),
@@ -254,7 +256,7 @@ fn baton(frame: &mut Frame, length: f32, tail: f32, width: f32, color: Color, li
                 Point::new(0.0, -length * 0.30),
                 Point::new(0.0, -length * 0.97),
             ),
-            stroke(LUME, width * 0.46),
+            stroke(LUME, width * (1.0 - inset)),
         );
     }
 }
@@ -263,17 +265,18 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let g = Geom::new(frame.size());
     let r = g.dial * OPENING;
     let a = &ctx.angles;
-    let metal = WHITE_GOLD.mid;
+    let metal = ctx.hand_color(WHITE_GOLD.mid);
+    let lume = ctx.lume_inset(0.54);
 
     with_shadow(frame, g.c, r, 0.012, a.hour as f32, metal, |f, c, lit| {
-        baton(f, r * 0.50, r * 0.09, r * 0.068, c, lit)
+        baton(f, r * 0.50, r * 0.09, r * 0.068, c, lit.then_some(lume))
     });
     with_shadow(frame, g.c, r, 0.018, a.minute as f32, metal, |f, c, lit| {
-        baton(f, r * 0.80, r * 0.10, r * 0.056, c, lit)
+        baton(f, r * 0.80, r * 0.10, r * 0.056, c, lit.then_some(lume))
     });
     with_shadow(frame, g.c, r, 0.024, a.second as f32, metal, |f, c, _| {
         draw_seconds_hand(f, r, c)
     });
-    draw_metal_cap(frame, g.c, r * 0.036, WHITE_GOLD);
+    draw_metal_cap(frame, g.c, r * 0.036, ctx.hand_metal(WHITE_GOLD));
     draw_glare(frame, &Geom { dial: r, ..g });
 }

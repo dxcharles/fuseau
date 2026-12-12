@@ -5,7 +5,7 @@ use iced::keyboard::{self, Key, key::Named};
 use iced::mouse;
 use iced::widget::{
     button, canvas, column, container, hover, mouse_area, opaque, overlay, pick_list, row,
-    scrollable, slider, space, stack, text, text_input,
+    scrollable, slider, space, stack, text, text_input, tooltip,
 };
 use iced::{
     Background, Border, Center, Color, Element, Fill, Right, Subscription, Task, Theme, Top, window,
@@ -18,7 +18,7 @@ use crate::geo::{self, City, Hit};
 use crate::movement::{Escapement, hand_angles};
 use crate::settings::{MIN_OPACITY, Settings, WatchConfig, WatchSize};
 use crate::time::{Reading, SmoothClock};
-use crate::ui::face::{CaseMetal, Context, FaceKind, WatchFace};
+use crate::ui::face::{CaseMetal, Context, FaceKind, Finish, Metal, WatchFace};
 use crate::ui::fonts;
 use crate::ui::theme::{Palette, ThemeKind};
 const TOAST_DURATION: Duration = Duration::from_secs(8);
@@ -36,6 +36,8 @@ struct Watch {
     tz: TimeZone,
     face: FaceKind,
     case: CaseMetal,
+    hands: Finish,
+    lettering: Finish,
     /// South of the equator the moon waxes from the left.
     southern: bool,
     reading: Reading,
@@ -61,6 +63,8 @@ impl Watch {
             tz,
             face,
             case: CaseMetal::Original,
+            hands: Finish::Original,
+            lettering: Finish::Original,
             southern,
             reading,
             dial: canvas::Cache::new(),
@@ -149,6 +153,10 @@ pub enum Message {
     SetGlobalCase(CaseMetal),
     /// Set one watch's case metal (None: the home watch).
     SetWatchCase(Option<u64>, CaseMetal),
+    /// Set the finish of one watch's hands (None: the home watch).
+    SetWatchHands(Option<u64>, Finish),
+    /// Set the finish of one watch's dial lettering (None: the home watch).
+    SetWatchLettering(Option<u64>, Finish),
     /// Set one watch's face (None: the home watch).
     SetWatchFace(Option<u64>, FaceKind),
     SetSize(WatchSize),
@@ -242,6 +250,8 @@ impl App {
         let case = Self::resolve_case(settings, settings.home_case.as_deref());
         Watch {
             case,
+            hands: finish(settings.home_hands.as_deref()),
+            lettering: lettering(settings.home_lettering.as_deref()),
             ..Watch::new(None, title, tz, face, southern, now, local_tz)
         }
     }
@@ -277,6 +287,8 @@ impl App {
                     .unwrap_or_else(|| Self::global_face(&self.settings));
                 Some(Watch {
                     case: Self::resolve_case(&self.settings, w.case.as_deref()),
+                    hands: finish(w.hands.as_deref()),
+                    lettering: lettering(w.lettering.as_deref()),
                     ..Watch::new(
                         Some(w.id),
                         title,
@@ -542,6 +554,32 @@ impl App {
                 self.persist();
                 self.rebuild();
             }
+            Message::SetWatchHands(id, hands) => {
+                let hands = Some(hands.id().to_string());
+                match id {
+                    None => self.settings.home_hands = hands,
+                    Some(id) => {
+                        if let Some(w) = self.settings.watches.iter_mut().find(|w| w.id == id) {
+                            w.hands = hands;
+                        }
+                    }
+                }
+                self.persist();
+                self.rebuild();
+            }
+            Message::SetWatchLettering(id, lettering) => {
+                let lettering = Some(lettering.id().to_string());
+                match id {
+                    None => self.settings.home_lettering = lettering,
+                    Some(id) => {
+                        if let Some(w) = self.settings.watches.iter_mut().find(|w| w.id == id) {
+                            w.lettering = lettering;
+                        }
+                    }
+                }
+                self.persist();
+                self.rebuild();
+            }
             Message::SetWatchFace(id, face) => {
                 let face = Some(face.id().to_string());
                 match id {
@@ -580,6 +618,8 @@ impl App {
                     label: None,
                     face: None,
                     case: None,
+                    hands: None,
+                    lettering: None,
                 });
                 self.toast = Some(Toast {
                     message: format!("Added {name}"),
@@ -633,15 +673,16 @@ impl App {
         .width(130);
         let mixed_cases = self.settings.home_case.is_some()
             || self.settings.watches.iter().any(|w| w.case.is_some());
-        let cases = styled_pick_list(
+        // No dot is ringed while some watch has its own case.
+        let cases = swatches(
             p,
-            &CaseMetal::ALL[..],
+            "Case",
+            &CaseMetal::ALL,
+            |c| (c.name(), c.metal()),
             (!mixed_cases).then(|| Self::global_case(&self.settings)),
             Message::SetGlobalCase,
             Look::Header,
-        )
-        .placeholder("Mixed")
-        .width(120);
+        );
         let opacity = self.opacity();
         let opacity_slider = slider(MIN_OPACITY..=1.0, opacity, Message::SetOpacity)
             .on_release(Message::OpacityChosen)
@@ -775,11 +816,31 @@ impl App {
                 move |f| Message::SetWatchFace(id, f),
                 Look::OnWatch
             ),
-            styled_pick_list(
+            swatches(
                 p,
-                &CaseMetal::ALL[..],
+                "Case",
+                &CaseMetal::ALL,
+                |c| (c.name(), c.metal()),
                 Some(w.case),
                 move |c| Message::SetWatchCase(id, c),
+                Look::OnWatch
+            ),
+            swatches(
+                p,
+                "Hands",
+                &Finish::ALL,
+                |f| (f.name(), f.metal()),
+                Some(w.hands),
+                move |f| Message::SetWatchHands(id, f),
+                Look::OnWatch
+            ),
+            swatches(
+                p,
+                "Lettering",
+                &Finish::LETTERING,
+                |f| (f.name(), f.metal()),
+                Some(w.lettering),
+                move |f| Message::SetWatchLettering(id, f),
                 Look::OnWatch
             ),
         ]
@@ -847,13 +908,26 @@ impl App {
         )
     }
 
-    /// The tourbillon runs continuously. Ordinary hands settle about
-    /// 30 ms into each 125 ms beat, then the canvas can sleep.
+    /// The tourbillon runs continuously, as does a reserve hand while its
+    /// watch is wound. Ordinary hands settle about 30 ms into each 125 ms
+    /// beat, then the canvas can sleep.
     fn next_frame(&self) -> Instant {
         if std::iter::once(&self.home)
             .chain(&self.watches)
             .any(|w| w.face == FaceKind::Grande)
         {
+            return self.last_frame;
+        }
+        if std::iter::once(&self.home).chain(&self.watches).any(|w| {
+            let r = &w.reading;
+            match w.face {
+                FaceKind::Aviateur => {
+                    complications::eight_day_winding(r.date, r.hour, r.minute, r.seconds)
+                }
+                FaceKind::Quantieme => complications::daily_winding(r.hour, r.minute, r.seconds),
+                _ => false,
+            }
+        }) {
             return self.last_frame;
         }
         self.last_frame + self.escapement.rest_delay(self.home.reading.seconds)
@@ -865,6 +939,8 @@ impl App {
         let esc = &self.escapement;
         Context {
             case: w.case.metal(),
+            hands: w.hands,
+            lettering: w.lettering,
             reading: r,
             angles: hand_angles(r.hour, r.minute, r.seconds, esc),
             calendar: Calendar::new(r.date),
@@ -1171,6 +1247,115 @@ fn toggle(p: Palette, label: &str, active: bool, on_press: Message) -> Element<'
 enum Look {
     Header,
     OnWatch,
+}
+
+/// A watch's finish from its stored id; unknown or absent keeps the
+/// face's own.
+fn finish(id: Option<&str>) -> Finish {
+    id.and_then(Finish::from_id).unwrap_or_default()
+}
+
+/// As `finish`, among those offered for lettering.
+fn lettering(id: Option<&str>) -> Finish {
+    let finish = finish(id);
+    if Finish::LETTERING.contains(&finish) {
+        finish
+    } else {
+        Finish::Original
+    }
+}
+
+/// One dot per option; a click picks it. The chosen one is ringed.
+/// `show` gives an option's name and metal; the option that leaves the
+/// face as designed has no metal and is the hollow dot.
+fn swatches<'a, T: Copy + PartialEq>(
+    p: Palette,
+    label: &'a str,
+    options: &[T],
+    show: impl Fn(T) -> (&'static str, Option<Metal>),
+    selected: Option<T>,
+    on_select: impl Fn(T) -> Message,
+    look: Look,
+) -> Element<'a, Message> {
+    let size = match look {
+        Look::Header => 18.0,
+        Look::OnWatch => 15.0,
+    };
+    let dots = row(options.iter().map(|&c| {
+        let (name, metal) = show(c);
+        // Lit from the top left, like the watches.
+        let fill: Option<iced::Background> = metal.map(|m| {
+            iced::gradient::Linear::new(iced::Radians(3.0 * std::f32::consts::FRAC_PI_4))
+                .add_stop(0.0, m.light)
+                .add_stop(0.45, m.mid)
+                .add_stop(1.0, m.dark)
+                .into()
+        });
+        let chosen = selected == Some(c);
+        let dot = button(text(""))
+            .on_press(on_select(c))
+            .width(size)
+            .height(size)
+            .padding(0)
+            .style(move |_, status| button::Style {
+                background: Some(fill.unwrap_or(Color::TRANSPARENT.into())),
+                border: Border {
+                    radius: (size / 2.0).into(),
+                    width: if matches!(status, button::Status::Hovered) {
+                        2.0
+                    } else {
+                        1.0
+                    },
+                    color: Color {
+                        a: if fill.is_some() { 0.6 } else { 0.9 },
+                        ..p.accent
+                    },
+                },
+                ..button::Style::default()
+            });
+        let ringed = container(dot).padding(3).style(move |_| container::Style {
+            border: Border {
+                radius: (size / 2.0 + 3.0).into(),
+                width: 1.5,
+                color: if chosen { p.label } else { Color::TRANSPARENT },
+            },
+            ..Default::default()
+        });
+        let name = container(text(name).size(12).color(p.label))
+            .padding([3, 8])
+            .style(move |_| container::Style {
+                background: Some(p.panel.into()),
+                border: Border {
+                    radius: 8.0.into(),
+                    width: 1.0,
+                    color: Color { a: 0.4, ..p.accent },
+                },
+                ..Default::default()
+            });
+        tooltip(ringed, name, tooltip::Position::Bottom).into()
+    }))
+    .spacing(2)
+    .align_y(Center);
+    match look {
+        Look::Header => dots.into(),
+        // Labelled, on a nearly solid plate, to stay legible over any dial.
+        Look::OnWatch => container(
+            row![text(label).size(11).color(p.muted), dots]
+                .spacing(6)
+                .align_y(Center),
+        )
+        .padding([2, 10])
+        .style(move |_| container::Style {
+            background: Some(Color { a: 0.88, ..p.chip }.into()),
+            border: Border {
+                radius: 14.0.into(),
+                width: 1.0,
+                color: Color { a: 0.5, ..p.accent },
+            },
+            ..Default::default()
+        })
+        .into(),
+    }
 }
 
 /// Dropdown of every face.
