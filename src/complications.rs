@@ -184,12 +184,58 @@ pub fn date_disc_offset(hour: u8, minute: u8, seconds: f64) -> f64 {
     -(1.0 - DATE_CREEP) * jumper_travel_left(now * 3600.0)
 }
 
-/// Position of an instantaneous date disc (an outsize date) relative to
-/// the figure now due, in steps: a spring is charged through the day and
-/// throws the disc a whole step at midnight, so it never creeps.
-pub fn date_jump_offset(hour: u8, minute: u8, seconds: f64) -> f64 {
-    let now = hour as f64 + minute as f64 / 60.0 + seconds / 3600.0;
-    -jumper_travel_left(now * 3600.0)
+/// Time between two steps of an outsize date catching up after a short
+/// month, seconds: a press of the rapid corrector.
+const DATE_STEP_SECONDS: f64 = 0.6;
+
+/// One step of an outsize date: the date it leaves, the date it lands on,
+/// and where it is between them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DateStep {
+    pub from: u8,
+    pub to: u8,
+    /// Position relative to `to`, in steps: -1 as the jumper lets go, 0
+    /// once seated.
+    pub offset: f64,
+}
+
+/// Steps an outsize date takes to reach `date` from the day before. Its
+/// program wheel knows only months of 31 days, so after a shorter one it
+/// has the missing days to step through before it reads the 1st.
+fn outsize_date_steps(date: Date) -> (u8, u8) {
+    let day = date.day() as u8;
+    if day != 1 {
+        return (day - 1, 1);
+    }
+    let last = date
+        .checked_sub(jiff::Span::new().days(1))
+        .map_or(31, |d| d.day() as u8);
+    (last, 32 - last)
+}
+
+/// The step an instantaneous outsize date is on. A spring is charged
+/// through the day and throws the discs a whole step at midnight, so they
+/// never creep. Neither disc can skip a figure it carries: after a short
+/// month the date is stepped on through the 29th, 30th and 31st, one
+/// press of the corrector after another, until it reads the 1st.
+pub fn outsize_date_step(date: Date, hour: u8, minute: u8, seconds: f64) -> DateStep {
+    let (first, steps) = outsize_date_steps(date);
+    let t = (hour as f64 * 60.0 + minute as f64) * 60.0 + seconds;
+    let i = ((t / DATE_STEP_SECONDS) as u8).min(steps - 1);
+    let day = |k: u8| (first - 1 + k) % 31 + 1;
+    DateStep {
+        from: day(i),
+        to: day(i + 1),
+        offset: -jumper_travel_left(t - i as f64 * DATE_STEP_SECONDS),
+    }
+}
+
+/// True while an outsize date is stepping to `date`: its discs then move
+/// between beats, so the dial needs every frame.
+pub fn outsize_date_stepping(date: Date, hour: u8, minute: u8, seconds: f64) -> bool {
+    let (_, steps) = outsize_date_steps(date);
+    let t = (hour as f64 * 60.0 + minute as f64) * 60.0 + seconds;
+    t < (steps - 1) as f64 * DATE_STEP_SECONDS + DATE_SNAP_SECONDS
 }
 
 /// Share of its throw a date disc still has to go, `t` seconds after
@@ -334,11 +380,39 @@ mod tests {
         assert!(date_snapping(0, 0, 0.2));
         assert!(!date_snapping(0, 0, 0.5));
         assert!(!date_snapping(23, 59, 59.9));
-        // An outsize date is thrown a whole step, and never creeps.
-        use super::date_jump_offset as j;
-        assert_eq!((j(23, 59, 59.9), j(12, 0, 0.0)), (0.0, 0.0));
-        assert!((j(0, 0, 0.0) + 1.0).abs() < 1e-9);
-        assert!(j(0, 0, 0.1).abs() < 0.15);
+    }
+
+    #[test]
+    fn outsize_date_jumps_and_steps_through_missing_days() {
+        use super::{outsize_date_step as j, outsize_date_stepping as stepping};
+        use jiff::civil::date;
+        // Thrown a whole step at midnight, never creeping.
+        let d = date(2026, 5, 18);
+        let rest = j(d, 12, 0, 0.0);
+        assert_eq!((rest.from, rest.to, rest.offset), (17, 18, 0.0));
+        assert_eq!(j(d, 23, 59, 59.9), rest);
+        let thrown = j(d, 0, 0, 0.0);
+        assert_eq!((thrown.from, thrown.to), (17, 18));
+        assert!((thrown.offset + 1.0).abs() < 1e-9);
+        assert!(j(d, 0, 0, 0.1).offset.abs() < 0.15);
+        assert!(stepping(d, 0, 0, 0.2) && !stepping(d, 0, 0, 0.5));
+        // After 31 days: one step, straight to the 1st.
+        let jan = j(date(2026, 1, 1), 0, 0, 0.0);
+        assert_eq!((jan.from, jan.to), (31, 1));
+        assert!(!stepping(date(2026, 1, 1), 0, 0, 0.5));
+        // After February: 28 → 29 → 30 → 31 → 1, a step at a time.
+        let m = date(2026, 3, 1);
+        let seen: Vec<_> = (0..4)
+            .map(|k| j(m, 0, 0, k as f64 * 0.6 + 0.01))
+            .map(|s| (s.from, s.to))
+            .collect();
+        assert_eq!(seen, [(28, 29), (29, 30), (30, 31), (31, 1)]);
+        assert!((j(m, 0, 0, 1.2).offset + 1.0).abs() < 1e-9);
+        assert!(stepping(m, 0, 0, 2.0) && !stepping(m, 0, 0, 2.3));
+        let rest = j(m, 9, 0, 0.0);
+        assert_eq!((rest.from, rest.to, rest.offset), (31, 1, 0.0));
+        // After a leap February, one step fewer.
+        assert_eq!(j(date(2028, 3, 1), 0, 0, 0.01).from, 29);
     }
 
     #[test]

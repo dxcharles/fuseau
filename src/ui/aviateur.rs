@@ -218,7 +218,7 @@ pub fn date_discs(size: Size, ctx: &Context) -> Vec<DateDisc> {
     vec![DateDisc {
         center: g.at(0.0, DATE_Y),
         size: Size::new(r * DATE_SIZE.0, r * DATE_SIZE.1),
-        travel: Vector::new(r * 0.15, 0.0),
+        travel: Travel::Slide(Vector::new(r * 0.15, 0.0)),
         ground: DATE_DISC,
         figures: Figures::Sans {
             height: r * 0.068,

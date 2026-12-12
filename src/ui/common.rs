@@ -1024,6 +1024,17 @@ pub enum Figures {
     },
 }
 
+/// The path of a date disc's figures past its aperture.
+#[derive(Debug, Clone, Copy)]
+pub enum Travel {
+    /// A disc so large that its rim passes the aperture in a straight
+    /// line: the figures move this far for one date step.
+    Slide(Vector),
+    /// A small disc, whose figures visibly swing about its arbor: it
+    /// turns `step` radians clockwise about `pivot` for one date step.
+    Turn { pivot: Point, step: f32 },
+}
+
 /// A date disc as seen through its aperture in the dial. Drawn in a
 /// layer of its own, clipped to the aperture, between dial and hands: the
 /// disc turns under the dial, so its figures slide past the opening.
@@ -1032,9 +1043,8 @@ pub struct DateDisc {
     /// The aperture.
     pub center: Point,
     pub size: Size,
-    /// How far the figures move for one date step: the disc's rim passes
-    /// the aperture anticlockwise around the dial.
-    pub travel: Vector,
+    /// How the figures move for one date step.
+    pub travel: Travel,
     pub ground: Color,
     pub figures: Figures,
     /// The figures before, in and after the aperture.
@@ -1080,29 +1090,44 @@ impl DateDisc {
             if steps.abs() >= 1.0 {
                 continue;
             }
-            let at = self.center + self.travel * steps;
-            match self.figures {
-                Figures::Serif { size, color } => frame.with_save(|f| {
-                    f.translate(Vector::new(at.x, at.y));
-                    // A turn too slight to see makes the canvas draw the
-                    // text as shapes, which layer and clip as shapes do:
-                    // plain text would sit above the hands.
-                    f.rotate(1e-4);
-                    label(
-                        f,
-                        text,
-                        Point::ORIGIN,
-                        size,
-                        crate::ui::fonts::DIAL_ROMAN,
+            let (at, turn) = match self.travel {
+                Travel::Slide(v) => (self.center + v * steps, 0.0),
+                Travel::Turn { pivot, step } => {
+                    let turn = step * steps;
+                    let (sin, cos) = turn.sin_cos();
+                    let arm = self.center - pivot;
+                    let swung = Vector::new(arm.x * cos - arm.y * sin, arm.x * sin + arm.y * cos);
+                    (pivot + swung, turn)
+                }
+            };
+            frame.with_save(|f| {
+                f.translate(Vector::new(at.x, at.y));
+                match self.figures {
+                    Figures::Serif { size, color } => {
+                        // Even at rest, a turn too slight to see makes the
+                        // canvas draw the text as shapes, which layer and
+                        // clip as shapes do: plain text would sit above
+                        // the hands.
+                        f.rotate(turn + 1e-4);
+                        label(
+                            f,
+                            text,
+                            Point::ORIGIN,
+                            size,
+                            crate::ui::fonts::DIAL_ROMAN,
+                            color,
+                        );
+                    }
+                    Figures::Sans {
+                        height,
+                        weight,
                         color,
-                    );
-                }),
-                Figures::Sans {
-                    height,
-                    weight,
-                    color,
-                } => draw_number(frame, text, at, height, weight, color),
-            }
+                    } => {
+                        f.rotate(turn);
+                        draw_number(f, text, Point::ORIGIN, height, weight, color);
+                    }
+                }
+            });
         }
         // The disc lies below the dial, shaded under its top and left edges.
         let top: Fill = gradient::Linear::new(tl, Point::new(x, y + height * 0.42))

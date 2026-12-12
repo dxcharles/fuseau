@@ -1169,6 +1169,9 @@ impl App {
                     }
                     FaceKind::Quantieme => {
                         complications::daily_winding(r.hour, r.minute, r.seconds)
+                            || complications::outsize_date_stepping(
+                                r.date, r.hour, r.minute, r.seconds,
+                            )
                     }
                     _ => false,
                 }

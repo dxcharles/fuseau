@@ -68,7 +68,7 @@ Preferences live in `settings.ron` in the platform configuration directory. If F
 | macOS | `~/Library/Application Support/Fuseau` |
 | Linux | `$XDG_CONFIG_HOME/fuseau` or `~/.config/fuseau` |
 
-The moon phase and power reserves are simulations. The reserves are wound by hand at 08:00, the Aviateur only once its eight days have run out. Date discs creep through the late evening and snap over at midnight; the Quantième’s outsize date jumps in an instant. Daytime runs from 06:00 to 18:00 local time. Changes to the system zone are checked about once a minute while running. Graphics support varies by driver and compositor. Try `ICED_BACKEND=tiny-skia` for software rendering. It uses a solid background.
+The moon phase and power reserves are simulations. The reserves are wound by hand at 08:00, the Aviateur only once its eight days have run out. Date discs creep through the late evening and snap over at midnight; the Quantième’s outsize date jumps in an instant. Its tens window is empty before the 10th, and after a month shorter than 31 days it steps through the missing days in the first seconds after midnight. Daytime runs from 06:00 to 18:00 local time. Changes to the system zone are checked about once a minute while running. Graphics support varies by driver and compositor. Try `ICED_BACKEND=tiny-skia` for software rendering. It uses a solid background.
 
 ## Running the tests and rendering the gallery
 

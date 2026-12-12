@@ -1,7 +1,8 @@
 //! "Quantième" — an outsize-date watch in a rose-gold case on a solid
 //! silver dial:
 //!
-//! * 12 — outsize date in two windows (tens and units discs).
+//! * 12 — outsize date in two windows: a tens cross, blank before the
+//!   10th, and a units ring, thrown over in an instant at midnight.
 //! * Below centre — off-centre time dial with applied batons, lance hands
 //!   and small seconds.
 //! * 10 — day/night aperture.
@@ -10,12 +11,12 @@
 use std::f32::consts::TAU;
 
 use iced::widget::canvas::{Frame, Path, Stroke};
-use iced::{Color, Point, Size, Vector};
+use iced::{Color, Point, Size};
 
 use super::common::*;
 use super::face::Context;
 use super::fonts;
-use crate::complications::{RESERVE_HOURS, date_jump_offset, power_reserve};
+use crate::complications::{RESERVE_HOURS, outsize_date_step, power_reserve};
 
 const SILVER_CENTER: Color = rgb(0xEE, 0xEC, 0xE6);
 const SILVER_EDGE: Color = rgb(0xD3, 0xD0, 0xC8);
@@ -161,9 +162,11 @@ fn draw_outsize_date(frame: &mut Frame, g: &Geom, case: Metal) {
     }
 }
 
-/// The two discs of the outsize date: tens on the left, units on the
-/// right. Each is thrown over in an instant at midnight, and only when its
-/// own figure changes.
+/// The two discs of the outsize date, each turning on an arbor below its
+/// window: on the left the tens cross, its four arms bearing 1 to 3 and a blank, and
+/// on the right the units ring, bearing 0 to 9. Each is thrown over in an
+/// instant at midnight, and only when its own figure changes: from the
+/// 31st to the 1st the units ring stays where it is.
 pub fn date_discs(size: Size, ctx: &Context) -> Vec<DateDisc> {
     let g = Geom::new(size);
     let r = g.dial;
@@ -171,26 +174,39 @@ pub fn date_discs(size: Size, ctx: &Context) -> Vec<DateDisc> {
     let cell = Size::new(r * 0.165, r * 0.215);
     let dx = (cell.width + r * 0.030) / 2.0;
     let center = g.at(0.0, DATE_Y);
-    let days = DateDisc::days(rd.date).map(|d| d.parse::<u8>().unwrap_or(1));
-    let jump = date_jump_offset(rd.hour, rd.minute, rd.seconds) as f32;
-    let disc = |x: f32, digit: fn(u8) -> u8| {
-        let texts = days.map(|d| digit(d).to_string());
+    let step = outsize_date_step(rd.date, rd.hour, rd.minute, rd.seconds);
+    // `figures` on the disc, printed at `radius` from its arbor, with
+    // `zero` standing for its nought.
+    let disc = |x: f32, digit: fn(u8) -> u8, figures: u8, radius: f32, zero: &str| {
+        let (from, to) = (digit(step.from), digit(step.to));
+        let center = Point::new(center.x + x, center.y);
         DateDisc {
-            center: Point::new(center.x + x, center.y),
+            center,
             size: cell,
-            travel: Vector::new(-cell.width * 1.1, 0.0),
+            // Anticlockwise: the figures cross the window right to left.
+            travel: Travel::Turn {
+                pivot: Point::new(center.x, center.y + radius),
+                step: -TAU / figures as f32,
+            },
             ground: DATE_DISC_WHITE,
             figures: Figures::Serif {
                 size: r * 0.20,
                 color: INK,
             },
-            // A disc whose figure is the same as yesterday's stays put.
-            offset: if texts[0] == texts[1] { 0.0 } else { jump },
-            texts,
+            // A disc whose figure does not change stays put.
+            offset: if from == to { 0.0 } else { step.offset as f32 },
+            texts: [from, to, (to + 1) % figures].map(|d| match d {
+                0 => zero.to_string(),
+                d => d.to_string(),
+            }),
             shade: 0.22,
         }
     };
-    vec![disc(-dx, |d| d / 10), disc(dx, |d| d % 10)]
+    vec![
+        // Before the 10th the tens window is empty.
+        disc(-dx, |d| d / 10, 4, cell.width, ""),
+        disc(dx, |d| d % 10, 10, cell.width * 1.75, "0"),
+    ]
 }
 
 fn draw_reserve_scale(frame: &mut Frame, g: &Geom, print: Color) {
