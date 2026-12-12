@@ -4,7 +4,7 @@
 
 1. Check the author and committer addresses with `git log --all --format="%h %ae %ce"`. Set a [GitHub noreply address](https://docs.github.com/en/account-and-profile/how-tos/email-preferences/setting-your-commit-email-address) in the publishing checkout before committing. Do not push the private development history to the public remote.
 2. Before changing visibility, inspect every branch, tag, issue and pull request. Review [Actions runs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs) and any retained downloads. With an authenticated GitHub CLI, use `gh run list --repo OWNER/REPO --limit 100`, then `gh run view RUN_ID --repo OWNER/REPO --log` and `gh run download RUN_ID --repo OWNER/REPO --dir PATH` for relevant runs. Keep downloaded files outside the checkout. Check for private paths, email addresses, tokens, signing materials and missing notices. Do not execute old artifacts to inspect them.
-3. Require passing formatting, Clippy, all-target tests, release builds and a RustSec audit for the candidate. The CI workflow tests all three operating systems. It uploads unsigned test packages for seven days. It does not publish releases.
+3. Require passing formatting, Clippy, all-target tests, release builds and a RustSec audit for the candidate. The CI workflow tests all three operating systems. It uploads unsigned test packages for seven days. It does not publish releases: the Release workflow does, when a version tag is pushed.
 4. Confirm that the README images render, the animation plays and the build matches the gallery. Check the attribution files in every package. Review DEPENDENCIES.txt against the actual target, including upstream notices and source links.
 
 ## Native smoke test
@@ -27,6 +27,17 @@ python tools/package.py
 ```
 
 Look in `target/dist`. The portable ZIP or tarball contains the binary and notices. Use `--portable-only` to skip native tools. The script also builds a Windows MSIX using the Windows SDK, a macOS app and disk image using Apple tools, or a Debian package using dpkg-deb. Test the Linux build on the oldest distribution you intend to support. Cross-compilation is outside the scope of this script.
+
+### Publishing on GitHub
+
+Pushing a tag that matches the version in Cargo.toml, such as `v0.1.0`, runs the Release workflow. It tests, builds and packages on Windows, macOS and Linux, then creates a GitHub release for the tag with the packages and a `SHA256SUMS.txt`. These builds are unsigned, and the unsigned MSIX is left out because it cannot be installed. The macOS build is for Apple Silicon.
+
+```sh
+git tag -a v0.1.0 -m "Fuseau 0.1.0"
+git push origin v0.1.0
+```
+
+To publish signed packages, build and sign them as described below and attach them to the release by hand.
 
 ### Windows
 
