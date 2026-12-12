@@ -22,6 +22,79 @@ use crate::ui::face::{CaseMetal, Context, FaceKind, Finish, Metal, WatchFace};
 use crate::ui::fonts;
 use crate::ui::theme::{Palette, ThemeKind};
 const TOAST_DURATION: Duration = Duration::from_secs(8);
+/// How long the pointer rests on a watch before its controls appear, so
+/// they don't flash up while it merely passes over.
+const HOVER_DELAY: Duration = Duration::from_millis(800);
+/// Controls already showing survive the pointer leaving for this long:
+/// a slip off the edge, or a trip into an open dropdown.
+const HOVER_GRACE: Duration = Duration::from_secs(1);
+/// Controls showing over a watch are put away once the pointer has sat
+/// still on it, untouched, for this long.
+const HOVER_IDLE: Duration = Duration::from_secs(5);
+
+/// The watch the pointer is resting on (or last rested on).
+#[derive(Debug, Clone, Copy)]
+struct Hover {
+    /// None: the home watch.
+    id: Option<u64>,
+    since: Instant,
+    /// When the pointer last moved over the watch or used its controls.
+    active: Instant,
+    /// When the pointer left, if it has.
+    left: Option<Instant>,
+}
+
+impl Hover {
+    /// The pointer has rested long enough for the controls to show.
+    fn ready(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.since) >= HOVER_DELAY
+    }
+
+    /// The pointer rested, and has moved or used the controls recently.
+    fn attended(&self, now: Instant) -> bool {
+        self.ready(now) && now.saturating_duration_since(self.active) < HOVER_IDLE
+    }
+
+    /// The controls are up. They stay while the pointer is away in one of
+    /// their dropdowns, which counts as using them.
+    fn shown(&self, now: Instant) -> bool {
+        self.ready(now) && (self.left.is_some() || self.attended(now))
+    }
+
+    /// The pointer moved over the watch, or used its controls. Controls
+    /// put away for idleness come back after a fresh wait.
+    fn stir(&mut self, now: Instant) {
+        if self.ready(now) && !self.attended(now) {
+            self.since = now;
+        }
+        self.active = now;
+    }
+
+    /// The pointer entered watch `id`: carry on if it only just left the
+    /// same watch with its controls showing, else start the wait afresh.
+    fn enter(hover: Option<Hover>, id: Option<u64>, now: Instant) -> Hover {
+        match hover {
+            Some(h)
+                if h.id == id
+                    && h.left.is_none_or(|left| {
+                        h.attended(left) && now.saturating_duration_since(left) < HOVER_GRACE
+                    }) =>
+            {
+                Hover {
+                    active: now,
+                    left: None,
+                    ..h
+                }
+            }
+            _ => Hover {
+                id,
+                since: now,
+                active: now,
+                left: None,
+            },
+        }
+    }
+}
 const SEARCH_RESULTS: usize = 8;
 
 fn search_input_id() -> iced::widget::Id {
@@ -122,6 +195,7 @@ pub struct App {
     search: Option<Search>,
     toast: Option<Toast>,
     drag: Option<Drag>,
+    hover: Option<Hover>,
     /// Built from the theme setting; kept so it isn't rebuilt every frame.
     theme: Theme,
     /// The renderer can show the desktop through the window. False until
@@ -142,8 +216,13 @@ pub enum Message {
     Move(u64, i32),
     /// Pointer pressed on a watch: pick it up.
     DragStart(u64),
-    /// Pointer entered a watch while dragging (None: the home watch).
+    /// Pointer entered a watch (None: the home watch): its controls show
+    /// once it has rested there, and a watch being dragged moves here.
     DragOver(Option<u64>),
+    /// Pointer left a watch (None: the home watch).
+    Leave(Option<u64>),
+    /// Pointer moved over a watch (None: the home watch).
+    Stir(Option<u64>),
     /// Left button released anywhere.
     DragEnd,
     ResetHome,
@@ -210,6 +289,7 @@ impl App {
             search: None,
             toast: None,
             drag: None,
+            hover: None,
             theme,
             see_through: false,
         };
@@ -268,6 +348,13 @@ impl App {
 
     fn global_face(settings: &Settings) -> FaceKind {
         FaceKind::from_id(&settings.face).unwrap_or(FaceKind::Email)
+    }
+
+    /// The controls over a watch were used: keep them up.
+    fn touch(&mut self) {
+        if let Some(h) = &mut self.hover {
+            h.active = self.last_frame;
+        }
     }
 
     /// Recreate on-screen watches from settings.
@@ -428,7 +515,20 @@ impl App {
                     original: self.settings.watches.iter().map(|w| w.id).collect(),
                 });
             }
+            Message::Stir(id) => {
+                let now = self.last_frame;
+                match self.hover.as_mut().filter(|h| h.id == id) {
+                    Some(h) => h.stir(now),
+                    None => self.hover = Some(Hover::enter(self.hover, id, now)),
+                }
+            }
+            Message::Leave(id) => {
+                if let Some(h) = self.hover.as_mut().filter(|h| h.id == id) {
+                    h.left = Some(self.last_frame);
+                }
+            }
             Message::DragOver(target) => {
+                self.hover = Some(Hover::enter(self.hover, target, self.last_frame));
                 if let Some(drag) = &self.drag {
                     let order: Vec<u64> = self.settings.watches.iter().map(|w| w.id).collect();
                     if let Some(order) = drag_order(&order, drag.id, target) {
@@ -542,6 +642,7 @@ impl App {
                 self.rebuild();
             }
             Message::SetWatchCase(id, case) => {
+                self.touch();
                 let case = Some(case.id().to_string());
                 match id {
                     None => self.settings.home_case = case,
@@ -555,6 +656,7 @@ impl App {
                 self.rebuild();
             }
             Message::SetWatchHands(id, hands) => {
+                self.touch();
                 let hands = Some(hands.id().to_string());
                 match id {
                     None => self.settings.home_hands = hands,
@@ -568,6 +670,7 @@ impl App {
                 self.rebuild();
             }
             Message::SetWatchLettering(id, lettering) => {
+                self.touch();
                 let lettering = Some(lettering.id().to_string());
                 match id {
                     None => self.settings.home_lettering = lettering,
@@ -581,6 +684,7 @@ impl App {
                 self.rebuild();
             }
             Message::SetWatchFace(id, face) => {
+                self.touch();
                 let face = Some(face.id().to_string());
                 match id {
                     None => self.settings.home_face = face,
@@ -889,7 +993,10 @@ impl App {
 
         // Press to pick a watch up; entering another while carrying moves it
         // there. The home watch stays first and can't be picked up.
-        let mut area = mouse_area(base).on_enter(Message::DragOver(w.id));
+        let mut area = mouse_area(base)
+            .on_enter(Message::DragOver(w.id))
+            .on_move(move |_| Message::Stir(id))
+            .on_exit(Message::Leave(w.id));
         area = match (w.id, dragging) {
             (_, Some(_)) => area.interaction(mouse::Interaction::Grabbing),
             (Some(id), None) => area
@@ -902,10 +1009,20 @@ impl App {
         if dragging.is_some() {
             return area.into();
         }
-        hover(
-            area,
-            container(controls).width(Fill).align_x(Right).align_y(Top),
-        )
+        // …until the pointer has rested on this watch, and once it idles.
+        let rested = self
+            .hover
+            .is_some_and(|h| h.id == w.id && h.shown(self.last_frame));
+        let top: Element<'a, Message> = if rested {
+            container(controls)
+                .width(Fill)
+                .align_x(Right)
+                .align_y(Top)
+                .into()
+        } else {
+            space::horizontal().into()
+        };
+        hover(area, top)
     }
 
     /// The tourbillon runs continuously, as does a reserve hand while its
@@ -1451,6 +1568,58 @@ mod tests {
         assert_eq!(drag_order(&order, 1, None), None);
         assert_eq!(drag_order(&order, 9, Some(1)), None); // removed meanwhile
         assert_eq!(drag_order(&order, 1, Some(9)), None);
+    }
+
+    #[test]
+    fn controls_wait_for_the_pointer_to_rest() {
+        use super::{Duration, Hover, Instant};
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let h = Hover::enter(None, Some(1), at(0));
+        assert!(!h.ready(at(700)));
+        assert!(h.ready(at(800)));
+        // Passing on to another watch starts its own wait.
+        let other = Hover::enter(Some(h), Some(2), at(900));
+        assert!(!other.ready(at(1000)));
+        // A brief slip off a watch whose controls were showing keeps them…
+        let left = Hover {
+            left: Some(at(2000)),
+            ..h
+        };
+        assert!(Hover::enter(Some(left), Some(1), at(2500)).ready(at(2500)));
+        // …a longer absence, or leaving before they showed, starts again.
+        assert!(!Hover::enter(Some(left), Some(1), at(3100)).ready(at(3100)));
+        let early = Hover {
+            left: Some(at(300)),
+            ..h
+        };
+        assert!(!Hover::enter(Some(early), Some(1), at(400)).ready(at(900)));
+    }
+
+    #[test]
+    fn idle_controls_are_put_away() {
+        use super::{Duration, Hover, Instant};
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut h = Hover::enter(None, None, at(0));
+        assert!(h.shown(at(4900)));
+        assert!(!h.shown(at(5000)));
+        // Moving the pointer brings them back after a fresh wait…
+        h.stir(at(6000));
+        assert!(!h.shown(at(6700)));
+        assert!(h.shown(at(6800)));
+        // …and moving while they show keeps them up.
+        h.stir(at(10000));
+        assert!(h.shown(at(14900)));
+        // A dropdown holds the pointer away without putting them away.
+        h.left = Some(at(11000));
+        assert!(h.shown(at(20000)));
+        // Idle controls don't earn the grace of a quick return.
+        let gone = Hover {
+            left: Some(at(16000)),
+            ..h
+        };
+        assert!(!Hover::enter(Some(gone), None, at(16500)).shown(at(16500)));
     }
 
     /// Hovering back over the slot it came from undoes the move.
