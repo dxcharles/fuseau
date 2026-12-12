@@ -60,6 +60,16 @@ impl Default for Escapement {
 }
 
 impl Escapement {
+    pub fn rest_delay(&self, seconds: f64) -> std::time::Duration {
+        let rate = self.rate.beats_per_second();
+        let phase = (seconds * rate - self.phase).rem_euclid(1.0);
+        if phase / rate < 0.030 {
+            std::time::Duration::ZERO
+        } else {
+            std::time::Duration::from_secs_f64((1.0 - phase) / rate)
+        }
+    }
+
     /// Normalised step response: 0 at the moment the beat is released,
     /// approaching 1 (with overshoot) as the hand comes to rest.
     pub fn step_response(&self, t: f64) -> f64 {
@@ -127,6 +137,14 @@ mod tests {
             .map(|i| e.step_response(i as f64 * 0.0005))
             .fold(0.0, f64::max);
         assert!(peak > 1.05 && peak < 1.35, "peak = {peak}");
+    }
+
+    #[test]
+    fn sleeps_only_after_the_hand_settles() {
+        let esc = Escapement::default();
+        assert!(esc.rest_delay(0.015).is_zero());
+        assert_eq!(esc.rest_delay(0.05).as_millis(), 75);
+        assert!(esc.rest_delay(0.125).is_zero());
     }
 
     #[test]

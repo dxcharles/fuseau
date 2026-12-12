@@ -108,9 +108,11 @@ pub struct App {
     /// Days since new moon, shared by every watch.
     moon_age: f64,
     last_frame: Instant,
+    zone_checked: Instant,
     local_tz: TimeZone,
     escapement: Escapement,
     settings: Settings,
+    read_only: bool,
     home: Watch,
     watches: Vec<Watch>,
     search: Option<Search>,
@@ -166,7 +168,23 @@ impl App {
         let mut clock = SmoothClock::new();
         let now = clock.now(Instant::now());
         let local_tz = TimeZone::system();
-        let settings = Settings::load(local_tz.iana_name());
+        let (settings, read_only) = match Settings::load() {
+            Ok(settings) => (settings, false),
+            Err(e) => {
+                eprintln!("Cannot load settings: {e}");
+                (Settings::first_run(), true)
+            }
+        };
+        Self::from_settings(clock, now, local_tz, settings, read_only)
+    }
+
+    fn from_settings(
+        clock: SmoothClock,
+        now: Timestamp,
+        local_tz: TimeZone,
+        settings: Settings,
+        read_only: bool,
+    ) -> Self {
         let home = Self::make_home(&settings, &local_tz, now);
         let theme = Self::theme_kind(&settings).iced_theme();
         let mut app = Self {
@@ -174,10 +192,12 @@ impl App {
             now,
             moon_age: complications::moon_age_days(now),
             last_frame: Instant::now(),
+            zone_checked: Instant::now(),
             home,
             local_tz,
             escapement: Escapement::default(),
             settings,
+            read_only,
             watches: Vec::new(),
             search: None,
             toast: None,
@@ -186,8 +206,9 @@ impl App {
             see_through: false,
         };
         app.rebuild();
-        // Persist first-run defaults so the file exists to inspect/edit.
-        let _ = app.settings.save();
+        if read_only {
+            app.warn_read_only();
+        }
         app
     }
 
@@ -278,7 +299,20 @@ impl App {
         self.watches.sort_by_key(|w| w.id.map_or(usize::MAX, rank));
     }
 
+    fn warn_read_only(&mut self) {
+        self.toast = Some(Toast {
+            message: "Cannot read settings.ron. Changes are temporary. Check the file and restart."
+                .into(),
+            undo: None,
+            until: self.last_frame + TOAST_DURATION,
+        });
+    }
+
     fn persist(&mut self) {
+        if self.read_only {
+            self.warn_read_only();
+            return;
+        }
         if let Err(e) = self.settings.save() {
             self.toast = Some(Toast {
                 message: format!("Couldn't save settings: {e}"),
@@ -337,20 +371,19 @@ impl App {
             Message::Frame(at) => {
                 self.last_frame = at;
                 self.now = self.clock.now(at);
+                if at.saturating_duration_since(self.zone_checked) >= Duration::from_secs(60) {
+                    self.zone_checked = at;
+                    let zone = TimeZone::system();
+                    if zone != self.local_tz {
+                        self.local_tz = zone;
+                        self.rebuild();
+                    }
+                }
                 let today = local_date(self.now, &self.local_tz);
                 self.moon_age = complications::moon_age_days(self.now);
                 for w in std::iter::once(&mut self.home).chain(&mut self.watches) {
                     w.reading = Reading::new(self.now, &w.tz, today);
-                }
-                // Redraw a cached dial only when what it shows has changed.
-                let keys: Vec<u64> = std::iter::once(&self.home)
-                    .chain(&self.watches)
-                    .map(|w| w.face.dial_key(&self.context(w)))
-                    .collect();
-                for (w, key) in std::iter::once(&mut self.home)
-                    .chain(&mut self.watches)
-                    .zip(keys)
-                {
+                    let key = w.face.dial_key(&w.reading, self.moon_age, w.southern);
                     if w.dial_key != key {
                         w.dial_key = key;
                         w.dial.clear();
@@ -562,9 +595,6 @@ impl App {
 
     pub fn subscription(&self) -> Subscription<Message> {
         Subscription::batch([
-            // Redraw in step with the display; winit stops delivering frames
-            // while the window is minimised.
-            window::frames().map(Message::Frame),
             window::open_events().map(Message::WindowOpened),
             event::listen_with(on_event),
         ])
@@ -692,6 +722,11 @@ impl App {
         let r = &w.reading;
         let size = self.settings.size.pixels();
         let face = canvas(WatchFace {
+            // One canvas drives the whole grid, including while scrolled.
+            tick: w
+                .id
+                .is_none()
+                .then(|| (self.next_frame(), Message::Frame as fn(Instant) -> Message)),
             kind: w.face,
             dial: &w.dial,
             ctx: self.context(w),
@@ -812,15 +847,22 @@ impl App {
         )
     }
 
+    /// The tourbillon runs continuously. Ordinary hands settle about
+    /// 30 ms into each 125 ms beat, then the canvas can sleep.
+    fn next_frame(&self) -> Instant {
+        if std::iter::once(&self.home)
+            .chain(&self.watches)
+            .any(|w| w.face == FaceKind::Grande)
+        {
+            return self.last_frame;
+        }
+        self.last_frame + self.escapement.rest_delay(self.home.reading.seconds)
+    }
+
     /// Everything a face needs to draw watch `w` now.
-    fn context<'a>(&self, w: &'a Watch) -> Context<'a> {
+    fn context<'a>(&'a self, w: &'a Watch) -> Context<'a> {
         let r = &w.reading;
         let esc = &self.escapement;
-        // Balance positions over the last ~1/60 s, for motion blur.
-        let balance_blur = std::array::from_fn(|k| {
-            let dt = (3 - k) as f64 / 240.0;
-            complications::tourbillon(r.seconds - dt, esc).balance as f32
-        });
         Context {
             case: w.case.metal(),
             reading: r,
@@ -828,8 +870,7 @@ impl App {
             calendar: Calendar::new(r.date),
             moon_age: self.moon_age,
             southern: w.southern,
-            tourbillon: complications::tourbillon(r.seconds, esc),
-            balance_blur,
+            escapement: esc,
         }
     }
 
@@ -1008,6 +1049,8 @@ fn day_word(delta: i32) -> &'static str {
         0 => "Today",
         1 => "Tomorrow",
         -1 => "Yesterday",
+        2 => "In 2 days",
+        -2 => "2 days ago",
         _ => "",
     }
 }
@@ -1233,3 +1276,6 @@ mod tests {
         assert_eq!(drag_order(&over, 2, Some(3)), Some(start.to_vec()));
     }
 }
+
+#[cfg(test)]
+mod snapshots;

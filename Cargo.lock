@@ -921,7 +921,11 @@ version = "0.1.0"
 dependencies = [
  "directories",
  "iced",
+ "iced_core",
+ "iced_graphics",
+ "iced_runtime",
  "jiff",
+ "png",
  "ron",
  "serde",
  "tiny-skia",

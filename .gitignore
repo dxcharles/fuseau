@@ -1,2 +1,8 @@
 /target
 /.idea/
+/publication/
+__pycache__/
+*.pfx
+*.p12
+*.key
+.env

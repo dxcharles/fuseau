@@ -8,9 +8,11 @@ use iced::mouse;
 use iced::widget::canvas::{self, Frame, Geometry};
 use iced::{Rectangle, Renderer, Theme};
 
-use crate::complications::{Calendar, Tourbillon};
+use crate::complications::Calendar;
+use crate::movement::Escapement;
 use crate::movement::HandAngles;
 use crate::time::Reading;
+use std::time::Instant;
 
 use super::common::{Metal, PLATINUM, ROSE_GOLD, YELLOW_GOLD};
 use super::{
@@ -91,8 +93,8 @@ impl FaceKind {
     }
 
     /// Changes whenever this face's static dial must be redrawn.
-    pub fn dial_key(self, ctx: &Context) -> u64 {
-        let base = (ctx.reading.day_of_month() as u64) << 1 | ctx.reading.is_day() as u64;
+    pub fn dial_key(self, reading: &Reading, moon_age: f64, southern: bool) -> u64 {
+        let base = (reading.day_of_month() as u64) << 1 | reading.is_day() as u64;
         match self {
             FaceKind::Email
             | FaceKind::Opaline
@@ -105,10 +107,10 @@ impl FaceKind {
             | FaceKind::Plongeur => base,
             // The moon disc turns ~0.25° an hour: redraw hourly.
             FaceKind::Grande => {
-                base | (ctx.calendar.month as u64) << 8
-                    | (ctx.calendar.weekday as u64) << 12
-                    | ((ctx.moon_age * 24.0) as u64) << 16
-                    | (ctx.southern as u64) << 32
+                base | (reading.date.month() as u64) << 8
+                    | (reading.date.weekday().to_monday_zero_offset() as u64) << 12
+                    | ((moon_age * 24.0) as u64) << 16
+                    | (southern as u64) << 32
             }
         }
     }
@@ -191,10 +193,7 @@ pub struct Context<'a> {
     pub moon_age: f64,
     /// Southern-hemisphere city: the moon's lit side is mirrored.
     pub southern: bool,
-    pub tourbillon: Tourbillon,
-    /// Balance angles (relative to the cage) at a few instants across the
-    /// last frame, oldest first, for motion blur. The last is "now".
-    pub balance_blur: [f32; 4],
+    pub escapement: &'a Escapement,
 }
 
 impl Context<'_> {
@@ -204,15 +203,39 @@ impl Context<'_> {
     }
 }
 
+pub type Tick<Message> = (Instant, fn(Instant) -> Message);
+
 /// Canvas program for one watch.
-pub struct WatchFace<'a> {
+pub struct WatchFace<'a, Message> {
+    pub tick: Option<Tick<Message>>,
     pub kind: FaceKind,
     pub dial: &'a canvas::Cache,
     pub ctx: Context<'a>,
 }
 
-impl<Message> canvas::Program<Message> for WatchFace<'_> {
+impl<Message> canvas::Program<Message> for WatchFace<'_, Message> {
     type State = ();
+
+    fn update(
+        &self,
+        _: &mut (),
+        event: &iced::Event,
+        _: Rectangle,
+        _: mouse::Cursor,
+    ) -> Option<iced::widget::Action<Message>> {
+        let (next, tick) = self.tick?;
+        let iced::Event::Window(iced::window::Event::RedrawRequested(at)) = event else {
+            return None;
+        };
+        // iced may re-deliver the same event after updating the view.
+        // Never advance twice for one frame.
+        use iced::widget::Action;
+        Some(match at.cmp(&next) {
+            std::cmp::Ordering::Less => Action::request_redraw_at(next),
+            std::cmp::Ordering::Equal => Action::request_redraw(),
+            std::cmp::Ordering::Greater => Action::publish(tick(*at)),
+        })
+    }
 
     fn draw(
         &self,

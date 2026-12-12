@@ -12,8 +12,8 @@ mod ui;
 
 use app::App;
 
-fn main() -> iced::Result {
-    choose_renderer();
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    choose_renderer()?;
     let mut app = iced::application(App::new, App::update, App::view)
         .title(App::title)
         .theme(App::theme)
@@ -34,7 +34,7 @@ fn main() -> iced::Result {
     for font in ui::fonts::BUNDLED {
         app = app.font(font);
     }
-    app.run()
+    Ok(app.run()?)
 }
 
 /// Title-bar / taskbar icon (rendered by `cargo run --example make_icon`).
@@ -55,9 +55,9 @@ fn window_icon() -> Option<iced::window::Icon> {
 ///
 /// `ICED_BACKEND` overrides the check: `wgpu` forces the GPU renderer,
 /// `tiny-skia` the CPU one.
-fn choose_renderer() {
+fn choose_renderer() -> std::io::Result<()> {
     if std::env::var_os("ICED_BACKEND").is_some() {
-        return;
+        return Ok(());
     }
     let backends = wgpu::Backends::from_env().unwrap_or(wgpu::Backends::all());
     let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
@@ -68,8 +68,20 @@ fn choose_renderer() {
         .enumerate_adapters(backends)
         .iter()
         .any(|adapter| adapter.get_info().device_type != wgpu::DeviceType::Cpu);
-    if !has_gpu {
-        // SAFETY: called first thing in `main`, before any other thread exists.
-        unsafe { std::env::set_var("ICED_BACKEND", "tiny-skia") };
+    if has_gpu {
+        return Ok(());
     }
+    drop(instance);
+    // Drivers can already have worker threads. Pass the preference only
+    // to the new process. Its override check above prevents recursion.
+    let mut cpu = std::process::Command::new(std::env::current_exe()?);
+    cpu.args(std::env::args_os().skip(1))
+        .env("ICED_BACKEND", "tiny-skia");
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        Err(cpu.exec())
+    }
+    #[cfg(not(unix))]
+    std::process::exit(cpu.status()?.code().unwrap_or(1))
 }

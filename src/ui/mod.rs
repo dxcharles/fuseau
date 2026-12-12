@@ -5,6 +5,8 @@ mod email;
 pub mod face;
 pub mod fonts;
 mod grand;
+#[cfg(test)]
+pub(crate) use grand::Loupe;
 mod guilloche;
 mod nuit;
 mod octogone;

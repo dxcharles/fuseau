@@ -119,11 +119,6 @@ const DEFAULT_CITIES: &[(&str, &str)] = &[
     ("Kathmandu", "Asia/Kathmandu"),
 ];
 
-/// Preferred home city for a system zone on first run. The tz database
-/// names zones after one representative city; Seattle shares
-/// America/Los_Angeles.
-const DEFAULT_HOME: &[(&str, &str)] = &[("Seattle", "America/Los_Angeles")];
-
 /// Look a city up by exact name within a zone; fall back to a bare zone.
 pub fn find_city(name: &str, tz: &str) -> City {
     geo::db()
@@ -138,13 +133,7 @@ pub fn find_city(name: &str, tz: &str) -> City {
 }
 
 impl Settings {
-    pub fn first_run(system_tz: Option<&str>) -> Self {
-        let home = system_tz.and_then(|tz| {
-            DEFAULT_HOME
-                .iter()
-                .find(|(_, z)| *z == tz)
-                .map(|(name, z)| find_city(name, z))
-        });
+    pub fn first_run() -> Self {
         let watches = DEFAULT_CITIES
             .iter()
             .enumerate()
@@ -158,7 +147,7 @@ impl Settings {
             .collect();
         Self {
             version: version(),
-            home,
+            home: None,
             watches,
             face: default_face(),
             home_face: None,
@@ -183,23 +172,31 @@ impl Settings {
             .map(|d| d.config_dir().join("settings.ron"))
     }
 
-    /// Load saved settings, or first-run defaults. A file that fails to
-    /// parse is kept as `settings.ron.bak` rather than overwritten silently.
-    pub fn load(system_tz: Option<&str>) -> Self {
-        let Some(path) = Self::path() else {
-            return Self::first_run(system_tz);
-        };
-        match std::fs::read_to_string(&path) {
-            Ok(text) => match ron::from_str(&text) {
-                Ok(s) => s,
-                Err(e) => {
-                    eprintln!("settings: {e}; keeping a backup and starting fresh");
-                    let _ = std::fs::rename(&path, path.with_extension("ron.bak"));
-                    Self::first_run(system_tz)
-                }
-            },
-            Err(_) => Self::first_run(system_tz),
+    /// Only a missing file means first run. On any other error the caller
+    /// must keep the original intact, even after subsequent UI edits.
+    pub fn load() -> std::io::Result<Self> {
+        match Self::path() {
+            Some(path) => Self::read(&path),
+            None => Err(std::io::Error::other("No configuration directory")),
         }
+    }
+
+    fn read(path: &std::path::Path) -> std::io::Result<Self> {
+        use std::io::{Error, ErrorKind};
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Self::first_run()),
+            Err(e) => return Err(e),
+        };
+        let settings: Self =
+            ron::from_str(&text).map_err(|e| Error::new(ErrorKind::InvalidData, e))?;
+        if settings.version > version() {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                "Settings from a newer Fuseau version",
+            ));
+        }
+        Ok(settings)
     }
 
     /// Write atomically: temp file, then rename over the old one.
@@ -223,22 +220,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn first_run_has_seattle_home_on_pacific_time() {
-        let s = Settings::first_run(Some("America/Los_Angeles"));
-        assert_eq!(s.home.as_ref().map(|c| c.name.as_str()), Some("Seattle"));
+    fn first_run_follows_system_zone() {
+        let s = Settings::first_run();
+        assert!(s.home.is_none());
         assert_eq!(s.watches.len(), DEFAULT_CITIES.len());
         assert_eq!(s.watches[4].city.name, "Chennai");
         assert_eq!(s.watches[4].city.region, "Tamil Nadu");
     }
 
     #[test]
-    fn first_run_elsewhere_has_no_home_override() {
-        assert!(Settings::first_run(Some("Europe/Berlin")).home.is_none());
+    fn missing_invalid_and_future_files_are_distinct() {
+        let dir = std::env::temp_dir().join(format!("fuseau-settings-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("settings.ron");
+        assert_eq!(Settings::read(&path).unwrap(), Settings::first_run());
+        for bytes in [b"\xff\xfe".as_slice(), b"broken(", b"(version: 42)"] {
+            std::fs::write(&path, bytes).unwrap();
+            assert_eq!(
+                Settings::read(&path).unwrap_err().kind(),
+                std::io::ErrorKind::InvalidData
+            );
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        }
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
     }
 
     #[test]
     fn round_trips_through_ron() {
-        let s = Settings::first_run(Some("America/Los_Angeles"));
+        let s = Settings::first_run();
         let text = ron::ser::to_string_pretty(&s, Default::default()).unwrap();
         let back: Settings = ron::from_str(&text).unwrap();
         assert_eq!(s, back);

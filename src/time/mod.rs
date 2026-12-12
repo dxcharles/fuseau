@@ -134,13 +134,8 @@ impl Reading {
 }
 
 fn day_delta(local: Date, other: Date) -> i32 {
-    use std::cmp::Ordering::*;
-    // Zones differ by at most ~26 h, so ±1 covers every real case.
-    match other.cmp(&local) {
-        Less => -1,
-        Equal => 0,
-        Greater => 1,
-    }
+    // The date line can separate two calendar days in just 25 hours.
+    (other - local).get_days()
 }
 
 #[cfg(test)]
@@ -187,6 +182,16 @@ mod tests {
         let early = ts("2026-12-11T05:00:00Z");
         let hnl = Reading::new(early, &TimeZone::get("Pacific/Honolulu").unwrap(), local);
         assert_eq!(hnl.day_delta, -1);
+    }
+
+    #[test]
+    fn two_calendar_days_across_date_line() {
+        let at = ts("2026-12-11T10:30:00Z");
+        let west = TimeZone::get("Pacific/Pago_Pago").unwrap();
+        let east = TimeZone::get("Pacific/Kiritimati").unwrap();
+        let local = |tz: &TimeZone| at.to_zoned_datetime(tz.clone()).date();
+        assert_eq!(Reading::new(at, &east, local(&west)).day_delta, 2);
+        assert_eq!(Reading::new(at, &west, local(&east)).day_delta, -2);
     }
 
     #[test]

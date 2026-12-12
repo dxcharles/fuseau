@@ -675,13 +675,7 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let g = Geom::new(frame.size());
     let r = g.dial;
 
-    draw_tourbillon(
-        frame,
-        g.at(0.0, TOURB_Y),
-        r * TOURB_R,
-        &ctx.tourbillon,
-        &ctx.balance_blur,
-    );
+    draw_mechanism(frame, ctx, g.at(0.0, TOURB_Y), r * TOURB_R);
 
     let a = &ctx.angles;
     let (hour, minute) = (Pomme::hour(r), Pomme::minute(r, 0.90));
@@ -693,4 +687,49 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     });
     draw_cap(frame, g.c, r * 0.036);
     draw_glare(frame, &g);
+}
+
+fn draw_mechanism(frame: &mut Frame, ctx: &Context, center: Point, radius: f32) {
+    // Sample only for this face, over the last 1/60 s for motion blur.
+    let balance_blur: [f32; 4] = std::array::from_fn(|k| {
+        let dt = (3 - k) as f64 / 240.0;
+        crate::complications::tourbillon(ctx.reading.seconds - dt, ctx.escapement).balance as f32
+    });
+    draw_tourbillon(
+        frame,
+        center,
+        radius,
+        &crate::complications::tourbillon(ctx.reading.seconds, ctx.escapement),
+        &balance_blur,
+    );
+}
+
+#[cfg(test)]
+pub(crate) struct Loupe<'a>(pub Context<'a>);
+
+#[cfg(test)]
+impl iced::widget::canvas::Program<()> for Loupe<'_> {
+    type State = ();
+
+    fn draw(
+        &self,
+        _: &(),
+        renderer: &iced::Renderer,
+        _: &iced::Theme,
+        bounds: iced::Rectangle,
+        _: iced::mouse::Cursor,
+    ) -> Vec<iced::widget::canvas::Geometry> {
+        let mut frame = Frame::new(renderer, bounds.size());
+        let g = Geom::new(frame.size());
+        let radius = g.dial * 0.86;
+        radial_disc(&mut frame, g.c, radius * 1.24, SILVER_EDGE, SILVER_MID);
+        let magnified = Geom {
+            c: Point::new(g.c.x, g.c.y - radius * TOURB_Y / TOURB_R),
+            dial: radius / TOURB_R,
+            ..g
+        };
+        draw_tourbillon_aperture(&mut frame, &magnified, WHITE_GOLD);
+        draw_mechanism(&mut frame, &self.0, g.c, radius);
+        vec![frame.into_geometry()]
+    }
 }
