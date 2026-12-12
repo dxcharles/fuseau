@@ -7,6 +7,7 @@ mod geo;
 mod movement;
 mod settings;
 mod time;
+mod transparency;
 mod ui;
 
 use app::App;

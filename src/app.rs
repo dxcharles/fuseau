@@ -118,6 +118,9 @@ pub struct App {
     drag: Option<Drag>,
     /// Built from the theme setting; kept so it isn't rebuilt every frame.
     theme: Theme,
+    /// The renderer can show the desktop through the window. False until
+    /// the window has opened and been asked.
+    see_through: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -147,6 +150,9 @@ pub enum Message {
     /// Set one watch's face (None: the home watch).
     SetWatchFace(Option<u64>, FaceKind),
     SetSize(WatchSize),
+    /// The window has opened: find out whether it can be see-through.
+    WindowOpened(window::Id),
+    SeeThrough(bool),
     /// Background opacity while the slider is dragged…
     SetOpacity(f32),
     /// …saved once it is let go.
@@ -177,6 +183,7 @@ impl App {
             toast: None,
             drag: None,
             theme,
+            see_through: false,
         };
         app.rebuild();
         // Persist first-run defaults so the file exists to inspect/edit.
@@ -293,10 +300,14 @@ impl App {
         ThemeKind::from_id(&settings.theme).unwrap_or(ThemeKind::Graphite)
     }
 
-    /// How solid the window background is, MIN_OPACITY..=1.
+    /// How solid the window background is, MIN_OPACITY..=1. Always solid
+    /// where the renderer can't show what is behind the window: there a
+    /// translucent background would only come out darker.
     fn opacity(&self) -> f32 {
         // A hand-edited settings file may hold anything.
-        if self.settings.opacity.is_finite() {
+        if !self.see_through {
+            1.0
+        } else if self.settings.opacity.is_finite() {
             self.settings.opacity.clamp(MIN_OPACITY, 1.0)
         } else {
             1.0
@@ -515,6 +526,10 @@ impl App {
                 self.settings.size = size;
                 self.persist();
             }
+            Message::WindowOpened(id) => {
+                return window::run(id, crate::transparency::supported).map(Message::SeeThrough);
+            }
+            Message::SeeThrough(yes) => self.see_through = yes,
             Message::SetOpacity(opacity) => self.settings.opacity = opacity,
             Message::OpacityChosen => self.persist(),
             Message::DismissToast => self.toast = None,
@@ -550,6 +565,7 @@ impl App {
             // Redraw in step with the display; winit stops delivering frames
             // while the window is minimised.
             window::frames().map(Message::Frame),
+            window::open_events().map(Message::WindowOpened),
             event::listen_with(on_event),
         ])
     }
@@ -601,7 +617,7 @@ impl App {
             .on_release(Message::OpacityChosen)
             .step(0.01_f32)
             .width(90);
-        let header = row![
+        let mut header = row![
             text("Fuseau")
                 .font(fonts::LABEL_ITALIC)
                 .size(32)
@@ -613,20 +629,25 @@ impl App {
             cases,
             text("Size:").size(13).color(p.muted),
             sizes,
-            text("Opacity:").size(13).color(p.muted),
-            opacity_slider,
-            text("Theme:").size(13).color(p.muted),
-            themes,
-            pill(
-                p,
-                "+  Add city",
-                shortcut,
-                Message::OpenSearch(SearchMode::Add)
-            ),
         ]
         .spacing(14)
         .align_y(Center)
         .padding([18, 36]);
+        // Offered only where the renderer can actually show the desktop.
+        if self.see_through {
+            header = header
+                .push(text("Opacity:").size(13).color(p.muted))
+                .push(opacity_slider);
+        }
+        let header = header
+            .push(text("Theme:").size(13).color(p.muted))
+            .push(themes)
+            .push(pill(
+                p,
+                "+  Add city",
+                shortcut,
+                Message::OpenSearch(SearchMode::Add),
+            ));
 
         let cards =
             std::iter::once(self.card(&self.home)).chain(self.watches.iter().map(|w| self.card(w)));
