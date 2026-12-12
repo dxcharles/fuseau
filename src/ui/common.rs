@@ -6,7 +6,7 @@ use std::f32::consts::{FRAC_PI_4, TAU};
 use iced::alignment::Vertical;
 use iced::widget::canvas::path::Builder;
 use iced::widget::canvas::{Fill, Frame, LineCap, LineJoin, Path, Stroke, Text, gradient};
-use iced::{Color, Font, Pixels, Point, Size, Vector};
+use iced::{Color, Font, Pixels, Point, Rectangle, Size, Vector};
 
 // ---------------------------------------------------------------- palette
 
@@ -855,15 +855,8 @@ pub fn day_night_aperture(frame: &mut Frame, c: Point, rad: f32, is_day: bool, r
     );
 }
 
-/// A framed window with a white disc showing `text` (date, month…).
-pub fn date_window(
-    frame: &mut Frame,
-    center: Point,
-    size: Size,
-    text_size: f32,
-    text: &str,
-    frame_color: Color,
-) {
+/// A framed window onto a white date disc. The figures are a `DateDisc`.
+pub fn date_window(frame: &mut Frame, center: Point, size: Size, frame_color: Color) {
     let tl = Point::new(center.x - size.width / 2.0, center.y - size.height / 2.0);
     let pad = size.height * 0.09;
     frame.fill_rectangle(
@@ -871,19 +864,203 @@ pub fn date_window(
         Size::new(size.width + 2.0 * pad, size.height + 2.0 * pad),
         frame_color,
     );
-    frame.fill_rectangle(tl, size, rgb(0xFE, 0xFE, 0xFC));
-    let shade: Fill = gradient::Linear::new(tl, Point::new(tl.x, tl.y + size.height * 0.35))
-        .add_stop(0.0, rgba(Color::BLACK, 0.22))
-        .add_stop(1.0, rgba(Color::BLACK, 0.0))
-        .into();
-    frame.fill_rectangle(tl, Size::new(size.width, size.height * 0.35), shade);
-    label(
-        frame,
-        text,
-        center,
-        text_size,
-        crate::ui::fonts::DIAL_ROMAN,
-        INK,
+    frame.fill_rectangle(tl, size, DATE_DISC_WHITE);
+}
+
+/// The white of a printed date disc.
+pub const DATE_DISC_WHITE: Color = rgb(0xFE, 0xFE, 0xFC);
+
+/// The figures printed on a date disc.
+#[derive(Debug, Clone, Copy)]
+pub enum Figures {
+    /// Set in the dial's roman face.
+    Serif { size: f32, color: Color },
+    /// Stroked sans figures `height` tall.
+    Sans {
+        height: f32,
+        weight: f32,
+        color: Color,
+    },
+}
+
+/// A date disc as seen through its aperture in the dial. Drawn in a
+/// layer of its own, clipped to the aperture, between dial and hands: the
+/// disc turns under the dial, so its figures slide past the opening.
+#[derive(Debug, Clone)]
+pub struct DateDisc {
+    /// The aperture.
+    pub center: Point,
+    pub size: Size,
+    /// How far the figures move for one date step: the disc's rim passes
+    /// the aperture anticlockwise around the dial.
+    pub travel: Vector,
+    pub ground: Color,
+    pub figures: Figures,
+    /// The figures before, in and after the aperture.
+    pub texts: [String; 3],
+    /// Position of the disc relative to the figure due, in steps.
+    pub offset: f32,
+    /// Depth of the shadow the dial casts on the disc (0..1).
+    pub shade: f32,
+}
+
+impl DateDisc {
+    pub fn aperture(&self) -> Rectangle {
+        Rectangle::new(
+            Point::new(
+                self.center.x - self.size.width / 2.0,
+                self.center.y - self.size.height / 2.0,
+            ),
+            self.size,
+        )
+    }
+
+    /// The figures of the days before, of and after `date`.
+    pub fn days(date: jiff::civil::Date) -> [String; 3] {
+        [-1, 0, 1].map(|delta| {
+            date.checked_add(jiff::Span::new().days(delta))
+                .map_or(date.day(), |d| d.day())
+                .to_string()
+        })
+    }
+
+    pub fn draw(&self, frame: &mut Frame) {
+        let Rectangle {
+            x,
+            y,
+            width,
+            height,
+        } = self.aperture();
+        let tl = Point::new(x, y);
+        frame.fill_rectangle(tl, self.size, self.ground);
+        for (text, delta) in self.texts.iter().zip([-1.0_f32, 0.0, 1.0]) {
+            let steps = self.offset - delta;
+            // At rest the neighbours are out of sight behind the dial.
+            if steps.abs() >= 1.0 {
+                continue;
+            }
+            let at = self.center + self.travel * steps;
+            match self.figures {
+                Figures::Serif { size, color } => frame.with_save(|f| {
+                    f.translate(Vector::new(at.x, at.y));
+                    // A turn too slight to see makes the canvas draw the
+                    // text as shapes, which layer and clip as shapes do:
+                    // plain text would sit above the hands.
+                    f.rotate(1e-4);
+                    label(
+                        f,
+                        text,
+                        Point::ORIGIN,
+                        size,
+                        crate::ui::fonts::DIAL_ROMAN,
+                        color,
+                    );
+                }),
+                Figures::Sans {
+                    height,
+                    weight,
+                    color,
+                } => draw_number(frame, text, at, height, weight, color),
+            }
+        }
+        // The disc lies below the dial, shaded under its top and left edges.
+        let top: Fill = gradient::Linear::new(tl, Point::new(x, y + height * 0.42))
+            .add_stop(0.0, rgba(Color::BLACK, self.shade))
+            .add_stop(1.0, rgba(Color::BLACK, 0.0))
+            .into();
+        frame.fill_rectangle(tl, Size::new(width, height * 0.42), top);
+        let left: Fill = gradient::Linear::new(tl, Point::new(x + width * 0.22, y))
+            .add_stop(0.0, rgba(Color::BLACK, self.shade * 0.7))
+            .add_stop(1.0, rgba(Color::BLACK, 0.0))
+            .into();
+        frame.fill_rectangle(tl, Size::new(width * 0.22, height), left);
+    }
+}
+
+/// A date window in an applied frame of `metal`, its four polished bevels
+/// sloping down to the aperture and lit from the top left. The figures
+/// are a `DateDisc`.
+pub fn bevelled_date_window(frame: &mut Frame, center: Point, size: Size, metal: Metal) {
+    let (hw, hh) = (size.width / 2.0, size.height / 2.0);
+    let bevel = size.height * 0.20;
+    let lip = bevel * 0.22;
+    let corner = |sx: f32, sy: f32, grow: f32| {
+        Point::new(center.x + sx * (hw + grow), center.y + sy * (hh + grow))
+    };
+    let rect = |grow: f32| {
+        Path::new(|b| {
+            b.move_to(corner(-1.0, -1.0, grow));
+            b.line_to(corner(1.0, -1.0, grow));
+            b.line_to(corner(1.0, 1.0, grow));
+            b.line_to(corner(-1.0, 1.0, grow));
+            b.close();
+        })
+    };
+
+    // The shadow the raised frame casts on the dial.
+    for (spread, alpha) in [(1.6, 0.07), (1.0, 0.14)] {
+        let off = Vector::new(bevel * 0.22 * spread, bevel * 0.34 * spread);
+        frame.with_save(|f| {
+            f.translate(off);
+            f.fill(&rect(bevel), rgba(Color::BLACK, alpha));
+        });
+    }
+
+    // Flat polished lip around the outside, then the four bevels: each a
+    // trapezoid from the lip's inner edge down to the aperture.
+    frame.fill(&rect(bevel), lerp(metal.mid, metal.light, 0.45));
+    let facet = |from: (f32, f32), to: (f32, f32), light: f32| {
+        (
+            Path::new(|b| {
+                b.move_to(corner(from.0, from.1, bevel - lip));
+                b.line_to(corner(to.0, to.1, bevel - lip));
+                b.line_to(corner(to.0, to.1, 0.0));
+                b.line_to(corner(from.0, from.1, 0.0));
+                b.close();
+            }),
+            lerp(metal.dark, metal.light, light),
+        )
+    };
+    // The bevels slope inwards, so those along the bottom and right face
+    // the light and those under the top and left edges turn from it.
+    for (path, color) in [
+        facet((-1.0, -1.0), (1.0, -1.0), 0.22),
+        facet((-1.0, -1.0), (-1.0, 1.0), 0.36),
+        facet((1.0, -1.0), (1.0, 1.0), 0.80),
+        facet((-1.0, 1.0), (1.0, 1.0), 0.97),
+    ] {
+        frame.fill(&path, color);
+    }
+    // Crisp edges: the outline, and the mitres where the bevels meet.
+    let hairline = Stroke::default()
+        .with_color(rgba(metal.dark, 0.55))
+        .with_width(bevel * 0.07);
+    frame.stroke(&rect(bevel), hairline);
+    for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+        frame.stroke(
+            &Path::line(corner(sx, sy, bevel - lip), corner(sx, sy, 0.0)),
+            hairline,
+        );
+    }
+    // The light catching the lip's top-left arris.
+    frame.stroke(
+        &Path::new(|b| {
+            b.move_to(corner(-1.0, 1.0, bevel - lip * 0.5));
+            b.line_to(corner(-1.0, -1.0, bevel - lip * 0.5));
+            b.line_to(corner(1.0, -1.0, bevel - lip * 0.5));
+        }),
+        Stroke::default()
+            .with_color(rgba(Color::WHITE, 0.55))
+            .with_width(bevel * 0.08),
+    );
+
+    let tl = corner(-1.0, -1.0, 0.0);
+    frame.fill_rectangle(tl, size, DATE_DISC_WHITE);
+    frame.stroke(
+        &rect(0.0),
+        Stroke::default()
+            .with_color(rgba(Color::BLACK, 0.45))
+            .with_width(bevel * 0.06),
     );
 }
 

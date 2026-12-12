@@ -6,11 +6,12 @@
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_8, TAU};
 
 use iced::widget::canvas::{Frame, LineCap, Path, Stroke};
-use iced::{Color, Point, Size};
+use iced::{Color, Point, Size, Vector};
 
 use super::common::*;
 use super::face::Context;
 use super::fonts;
+use crate::complications::date_disc_offset;
 
 const BLUE_CENTER: Color = rgb(0x24, 0x45, 0x7C);
 const BLUE_EDGE: Color = rgb(0x0E, 0x20, 0x45);
@@ -123,10 +124,28 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
         frame,
         g.polar(r * 0.72, TAU / 4.0),
         Size::new(r * 0.20, r * 0.15),
-        r * 0.125,
-        &ctx.reading.day_of_month().to_string(),
         WHITE_GOLD.mid,
     );
+}
+
+/// The date disc behind the window at 3.
+pub fn date_discs(size: Size, ctx: &Context) -> Vec<DateDisc> {
+    let g = Geom::new(size);
+    let r = g.dial * OPENING;
+    let rd = ctx.reading;
+    vec![DateDisc {
+        center: g.polar(r * 0.72, TAU / 4.0),
+        size: Size::new(r * 0.20, r * 0.15),
+        travel: Vector::new(0.0, -r * 0.172),
+        ground: DATE_DISC_WHITE,
+        figures: Figures::Serif {
+            size: r * 0.125,
+            color: INK,
+        },
+        texts: DateDisc::days(rd.date),
+        offset: date_disc_offset(rd.hour, rd.minute, rd.seconds) as f32,
+        shade: 0.22,
+    }]
 }
 
 /// Brushed octagon with a polished bevel and eight hexagonal screws whose

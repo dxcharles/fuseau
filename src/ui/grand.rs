@@ -308,13 +308,8 @@ fn draw_moon_phase(frame: &mut Frame, g: &Geom, ctx: &Context) {
             .with_width(r * 0.004),
     );
 
-    // Sky: daylight or night, the AM/PM cue.
-    let day = ctx.reading.is_day();
-    let (top, bottom) = if day {
-        (rgb(0x5E, 0x9C, 0xD6), rgb(0xBE, 0xDD, 0xF3))
-    } else {
-        (rgb(0x08, 0x10, 0x38), rgb(0x1F, 0x30, 0x70))
-    };
+    // The moon disc: deep blue lacquer, whatever the hour.
+    let (top, bottom) = (rgb(0x07, 0x0F, 0x3A), rgb(0x1F, 0x35, 0x86));
     let window = Path::new(|b| {
         b.move_to(Point::new(base.x - w, base.y));
         b.arc(Arc {
@@ -354,10 +349,7 @@ fn draw_moon_phase(frame: &mut Frame, g: &Geom, ctx: &Context) {
         let p = polar(base, fr * w, a + theta);
         let sz = r * 0.009 * size;
         if p.y < base.y - sz {
-            frame.fill(
-                &star(p, sz, 0.0),
-                rgba(rgb(0xF3, 0xD9, 0x8C), if day { 0.55 } else { 0.95 }),
-            );
+            frame.fill(&star(p, sz, 0.0), rgba(rgb(0xF3, 0xD9, 0x8C), 0.95));
         }
     }
 
@@ -365,6 +357,24 @@ fn draw_moon_phase(frame: &mut Frame, g: &Geom, ctx: &Context) {
         let p = polar(base, rm, a);
         if p.y < base.y + m {
             draw_moon(frame, p, m);
+        }
+    }
+
+    // The disc turns below the dial, in the shadow of the aperture's edge:
+    // deepest under the arc, and thrown down and right from each hump.
+    for i in 0..7 {
+        let t = i as f32 / 7.0;
+        frame.stroke(
+            &Path::circle(base, w - r * 0.004 * (i as f32 + 0.5)),
+            Stroke::default()
+                .with_color(rgba(Color::BLACK, 0.34 * (1.0 - t)))
+                .with_width(r * 0.004),
+        );
+    }
+    for x in [base.x - rm, base.x + rm] {
+        for (spread, alpha) in [(1.9, 0.10), (1.0, 0.22)] {
+            let at = Point::new(x + r * 0.005 * spread, base.y + r * 0.003 * spread);
+            frame.fill(&Path::circle(at, hump), rgba(Color::BLACK, alpha));
         }
     }
 
@@ -422,6 +432,33 @@ fn draw_moon_phase(frame: &mut Frame, g: &Geom, ctx: &Context) {
             .with_width(r * 0.004),
     );
 
+    // The polished chamfer of the cut, catching the light where it faces
+    // up and left: along the right of the arc and of each hump.
+    let mut glint = |center: Point, radius: f32, from: f32, to: f32| {
+        frame.stroke(
+            &Path::new(|b| {
+                b.arc(Arc {
+                    center,
+                    radius,
+                    start_angle: from.into(),
+                    end_angle: to.into(),
+                });
+            }),
+            Stroke::default()
+                .with_color(rgba(Color::WHITE, 0.75))
+                .with_width(r * 0.0045),
+        );
+    };
+    glint(base, w + r * 0.0045, -1.25, -0.02);
+    for x in [base.x - rm, base.x + rm] {
+        glint(
+            Point::new(x, base.y),
+            hump - r * 0.0045,
+            PI + 0.15,
+            PI + 1.35,
+        );
+    }
+
     label(
         frame,
         if ctx.southern {
@@ -436,14 +473,42 @@ fn draw_moon_phase(frame: &mut Frame, g: &Geom, ctx: &Context) {
     );
 }
 
+/// A moon of polished gold, slightly domed, its seas lightly engraved.
 fn draw_moon(frame: &mut Frame, at: Point, m: f32) {
-    radial_disc(frame, at, m, rgb(0xC8, 0x93, 0x34), rgb(0xF8, 0xDE, 0x92));
+    radial_disc(frame, at, m, rgb(0xB9, 0x82, 0x28), rgb(0xF6, 0xD9, 0x88));
     for (dx, dy, s) in [(-0.3, -0.2, 0.18), (0.25, 0.15, 0.13), (0.05, 0.42, 0.10)] {
-        frame.fill(
-            &Path::circle(Point::new(at.x + m * dx, at.y + m * dy), m * s),
-            rgba(rgb(0x9C, 0x6C, 0x1E), 0.35),
+        let c = Point::new(at.x + m * dx, at.y + m * dy);
+        frame.fill(&Path::circle(c, m * s), rgba(rgb(0x8E, 0x60, 0x18), 0.38));
+        // The lower lip of each engraved sea catches the light.
+        frame.stroke(
+            &Path::new(|b| {
+                b.arc(Arc {
+                    center: c,
+                    radius: m * s,
+                    start_angle: 0.3.into(),
+                    end_angle: 1.9.into(),
+                });
+            }),
+            Stroke::default()
+                .with_color(rgba(rgb(0xFF, 0xF1, 0xC4), 0.55))
+                .with_width(m * 0.03),
         );
     }
+    // The dome's sheen towards the light, and a crisp turned edge.
+    frame.fill(
+        &Path::circle(Point::new(at.x - m * 0.30, at.y - m * 0.34), m * 0.42),
+        rgba(Color::WHITE, 0.16),
+    );
+    frame.fill(
+        &Path::circle(Point::new(at.x - m * 0.38, at.y - m * 0.42), m * 0.14),
+        rgba(Color::WHITE, 0.40),
+    );
+    frame.stroke(
+        &Path::circle(at, m * 0.97),
+        Stroke::default()
+            .with_color(rgba(rgb(0x7A, 0x52, 0x12), 0.75))
+            .with_width(m * 0.06),
+    );
 }
 
 // ------------------------------------------------------------- tourbillon
@@ -500,12 +565,75 @@ fn draw_tourbillon_aperture(frame: &mut Frame, g: &Geom, case: Metal) {
             }
         }
     }
+    // The fixed fourth wheel under the cage: the escape pinion walks round
+    // its teeth, which is what turns the escape wheel as the cage rotates.
+    // It lies deep in the movement, so it is dimmer than the balance.
+    let brass = rgb(0x86, 0x6A, 0x2E);
+    frame.stroke(
+        &Path::circle(t, a * 0.588),
+        Stroke::default().with_color(brass).with_width(a * 0.030),
+    );
+    for i in 0..96 {
+        let ang = i as f32 / 96.0 * TAU;
+        frame.stroke(
+            &Path::line(polar(t, a * 0.600, ang), polar(t, a * 0.626, ang)),
+            Stroke::default().with_color(brass).with_width(a * 0.020),
+        );
+    }
+    frame.stroke(
+        &Path::circle(t, a * 0.576),
+        Stroke::default()
+            .with_color(rgba(Color::WHITE, 0.22))
+            .with_width(a * 0.006),
+    );
     inner_shadow(frame, t, a * 0.93, a * 0.03, 0.35);
 }
 
 /// The moving tourbillon: escapement, balance, hairspring and cage.
 fn draw_tourbillon(frame: &mut Frame, t: Point, a: f32, tb: &Tourbillon, blur: &[f32]) {
     let cage = tb.cage as f32;
+    // Where a part `height` (in aperture radii) above the plate throws its
+    // shadow, lit from the top left.
+    let shadow = |p: Point, height: f32| Point::new(p.x + a * height * 0.55, p.y + a * height);
+    let jewel = |frame: &mut Frame, p: Point, rad: f32| {
+        frame.fill(&Path::circle(p, rad), RUBY);
+        frame.fill(
+            &Path::circle(Point::new(p.x - rad * 0.3, p.y - rad * 0.35), rad * 0.30),
+            rgba(Color::WHITE, 0.75),
+        );
+    };
+
+    // Shadows of the balance and of the cage on the plate beneath.
+    frame.stroke(
+        &Path::circle(shadow(t, 0.05), a * 0.48),
+        Stroke::default()
+            .with_color(rgba(Color::BLACK, 0.28))
+            .with_width(a * 0.075),
+    );
+    frame.stroke(
+        &Path::circle(shadow(t, 0.07), a * 0.86),
+        Stroke::default()
+            .with_color(rgba(Color::BLACK, 0.26))
+            .with_width(a * 0.07),
+    );
+    for k in 0..3 {
+        let ang = cage + k as f32 * TAU / 3.0;
+        for side in [-1.0f32, 1.0] {
+            frame.stroke(
+                &Path::new(|b| {
+                    b.move_to(shadow(polar(t, a * 0.12, ang + side * 0.35), 0.07));
+                    b.quadratic_curve_to(
+                        shadow(polar(t, a * 0.45, ang + side * 0.42), 0.07),
+                        shadow(polar(t, a * 0.86, ang + side * 0.07), 0.07),
+                    );
+                }),
+                Stroke::default()
+                    .with_color(rgba(Color::BLACK, 0.22))
+                    .with_width(a * 0.05)
+                    .with_line_cap(iced::widget::canvas::LineCap::Round),
+            );
+        }
+    }
 
     // Escape wheel, opposite the seconds arm.
     let esc_center = polar(t, a * 0.64, cage + PI);
@@ -534,8 +662,16 @@ fn draw_tourbillon(frame: &mut Frame, t: Point, a: f32, tb: &Tourbillon, blur: &
             .with_color(GOLD_DARK)
             .with_width(a * 0.008),
     );
+    // Lightened between hub and rim, as a real one is to save inertia.
+    for i in 0..5 {
+        let phi = esc_rot + i as f32 * TAU / 5.0 + 0.3;
+        frame.fill(
+            &Path::circle(polar(esc_center, a * 0.068, phi), a * 0.019),
+            rgba(Color::BLACK, 0.45),
+        );
+    }
     frame.fill(&Path::circle(esc_center, a * 0.035), STEEL);
-    frame.fill(&Path::circle(esc_center, a * 0.016), RUBY);
+    jewel(frame, esc_center, a * 0.016);
 
     // Pallet fork, snapping between its banking pins.
     let pivot = polar(t, a * 0.40, cage + PI);
@@ -558,7 +694,7 @@ fn draw_tourbillon(frame: &mut Frame, t: Point, a: f32, tb: &Tourbillon, blur: &
     frame.stroke(&Path::line(pivot, l), steel(0.03));
     frame.stroke(&Path::line(pivot, rr), steel(0.03));
     for p in [l, rr] {
-        frame.fill(&Path::circle(p, a * 0.022), RUBY);
+        jewel(frame, p, a * 0.022);
     }
 
     // Balance: motion-blurred by drawing a few sub-frame positions.
@@ -583,12 +719,27 @@ fn draw_tourbillon(frame: &mut Frame, t: Point, a: f32, tb: &Tourbillon, blur: &
             frame.fill(&Path::circle(p, a * 0.026), rgba(GOLD_DARK, alpha));
         }
     }
-    frame.stroke(
-        &Path::circle(t, a * 0.505),
-        Stroke::default()
-            .with_color(rgba(Color::WHITE, 0.35))
-            .with_width(a * 0.012),
-    );
+    // The rim is turned and polished: bright where its bevel faces the
+    // light, dark where it turns away.
+    let rim_arc = |frame: &mut Frame, radius: f32, from: f32, to: f32, color: Color| {
+        frame.stroke(
+            &Path::new(|b| {
+                b.arc(Arc {
+                    center: t,
+                    radius,
+                    start_angle: from.into(),
+                    end_angle: to.into(),
+                });
+            }),
+            Stroke::default().with_color(color).with_width(a * 0.014),
+        );
+    };
+    let (lit, dim) = (rgba(Color::WHITE, 0.55), rgba(GOLD_DARK, 0.9));
+    // Screen angles: 0 is right, a quarter turn is down.
+    rim_arc(frame, a * 0.502, PI * 0.80, PI * 1.70, lit);
+    rim_arc(frame, a * 0.502, -PI * 0.20, PI * 0.70, dim);
+    rim_arc(frame, a * 0.458, -PI * 0.20, PI * 0.70, lit);
+    rim_arc(frame, a * 0.458, PI * 0.80, PI * 1.70, dim);
 
     // Hairspring: inner end turns with the balance, outer end is pinned to
     // the cage, so the coils breathe as it swings.
@@ -653,6 +804,25 @@ fn draw_tourbillon(frame: &mut Frame, t: Point, a: f32, tb: &Tourbillon, blur: &
             );
         }
     }
+    // Blued screws hold the arms to the ring, slots turned with the cage.
+    for k in 0..3 {
+        let ang = cage + k as f32 * TAU / 3.0 + TAU / 6.0;
+        let p = polar(t, a * 0.86, ang);
+        frame.fill(&Path::circle(p, a * 0.030), BLUED);
+        frame.fill(
+            &Path::circle(Point::new(p.x - a * 0.008, p.y - a * 0.010), a * 0.011),
+            rgba(BLUED_LIGHT, 0.9),
+        );
+        frame.stroke(
+            &Path::line(
+                polar(p, a * 0.024, ang + 0.7),
+                polar(p, a * 0.024, ang + 0.7 + PI),
+            ),
+            Stroke::default()
+                .with_color(rgba(Color::BLACK, 0.7))
+                .with_width(a * 0.008),
+        );
+    }
     // Seconds pointer on the cage.
     frame.stroke(
         &Path::line(polar(t, a * 0.86, cage), polar(t, a * 1.06, cage)),
@@ -664,11 +834,7 @@ fn draw_tourbillon(frame: &mut Frame, t: Point, a: f32, tb: &Tourbillon, blur: &
     // Hub with the balance jewel in a gold chaton.
     frame.fill(&Path::circle(t, a * 0.13), STEEL);
     frame.fill(&Path::circle(t, a * 0.075), GOLD);
-    frame.fill(&Path::circle(t, a * 0.045), RUBY);
-    frame.fill(
-        &Path::circle(Point::new(t.x - a * 0.015, t.y - a * 0.015), a * 0.012),
-        rgba(Color::WHITE, 0.7),
-    );
+    jewel(frame, t, a * 0.045);
 }
 
 // ================================================================= moving

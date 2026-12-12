@@ -31,6 +31,7 @@ fn scene() -> App {
             case: None,
             hands: None,
             lettering: None,
+            date: false,
         })
         .collect();
     App::from_settings(

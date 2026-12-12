@@ -4,12 +4,13 @@
 
 use std::f32::consts::TAU;
 
-use iced::widget::canvas::{Fill, Frame, gradient};
-use iced::{Color, Point, Size};
+use iced::widget::canvas::Frame;
+use iced::{Color, Point, Size, Vector};
 
 use super::common::*;
 use super::face::Context;
 use super::fonts;
+use crate::complications::date_disc_offset;
 
 const ENAMEL_CENTER: Color = rgb(0xFB, 0xF9, 0xF3);
 const ENAMEL_EDGE: Color = rgb(0xEC, 0xE7, 0xDB);
@@ -56,7 +57,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
         rgba(ink, 0.75),
     );
 
-    draw_date_window(frame, &g, ctx.reading.day_of_month());
+    draw_date_window(frame, &g);
     draw_day_night(frame, &g, ctx.reading.is_day(), case);
 }
 
@@ -75,9 +76,11 @@ fn draw_minute_track(frame: &mut Frame, g: &Geom, ink: Color) {
     }
 }
 
-fn draw_date_window(frame: &mut Frame, g: &Geom, day: i8) {
+const DATE_SIZE: (f32, f32) = (0.17, 0.13);
+
+fn draw_date_window(frame: &mut Frame, g: &Geom) {
     let r = g.dial;
-    let size = Size::new(r * 0.17, r * 0.13);
+    let size = Size::new(r * DATE_SIZE.0, r * DATE_SIZE.1);
     let center = g.polar(r * 0.50, TAU / 4.0);
     let top_left = Point::new(center.x - size.width / 2.0, center.y - size.height / 2.0);
 
@@ -87,24 +90,27 @@ fn draw_date_window(frame: &mut Frame, g: &Geom, day: i8) {
         Size::new(size.width + 2.0 * pad, size.height + 2.0 * pad),
         rgb(0xB8, 0xB0, 0xA2),
     );
-    frame.fill_rectangle(top_left, size, rgb(0xFE, 0xFE, 0xFC));
-    let shade: Fill = gradient::Linear::new(
-        top_left,
-        Point::new(top_left.x, top_left.y + size.height * 0.35),
-    )
-    .add_stop(0.0, rgba(Color::BLACK, 0.22))
-    .add_stop(1.0, rgba(Color::BLACK, 0.0))
-    .into();
-    frame.fill_rectangle(top_left, Size::new(size.width, size.height * 0.35), shade);
+    frame.fill_rectangle(top_left, size, DATE_DISC_WHITE);
+}
 
-    label(
-        frame,
-        &day.to_string(),
-        center,
-        r * 0.11,
-        fonts::DIAL_ROMAN,
-        INK,
-    );
+/// The date disc behind the window at 3.
+pub fn date_discs(size: Size, ctx: &Context) -> Vec<DateDisc> {
+    let g = Geom::new(size);
+    let r = g.dial;
+    let rd = ctx.reading;
+    vec![DateDisc {
+        center: g.polar(r * 0.50, TAU / 4.0),
+        size: Size::new(r * DATE_SIZE.0, r * DATE_SIZE.1),
+        travel: Vector::new(0.0, -r * 0.15),
+        ground: DATE_DISC_WHITE,
+        figures: Figures::Serif {
+            size: r * 0.11,
+            color: INK,
+        },
+        texts: DateDisc::days(rd.date),
+        offset: date_disc_offset(rd.hour, rd.minute, rd.seconds) as f32,
+        shade: 0.22,
+    }]
 }
 
 /// Small aperture above 6 o'clock: sun by day, moon and stars by night.

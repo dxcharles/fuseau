@@ -63,6 +63,11 @@ impl FaceKind {
         FaceKind::Grande,
     ];
 
+    /// The face has a date window the user can show or hide.
+    pub fn optional_date(self) -> bool {
+        self == FaceKind::Guilloche
+    }
+
     /// Stable id stored in settings.
     pub fn id(self) -> &'static str {
         match self {
@@ -262,6 +267,8 @@ pub struct Context<'a> {
     pub hands: Finish,
     /// The user's choice of finish for numerals, tracks and printed text.
     pub lettering: Finish,
+    /// Show the date window on faces where it is optional.
+    pub date: bool,
     pub reading: &'a Reading,
     pub angles: HandAngles,
     pub calendar: Calendar,
@@ -401,6 +408,25 @@ impl<Message> canvas::Program<Message> for WatchFace<'_, Message> {
             FaceKind::Octogone => octogone::draw_moving(&mut moving, &self.ctx),
             FaceKind::Plongeur => plongeur::draw_moving(&mut moving, &self.ctx),
         }
-        vec![dial, moving.into_geometry()]
+        // Date discs turn between the dial and the hands, each seen only
+        // through its aperture.
+        let size = bounds.size();
+        let discs = match self.kind {
+            FaceKind::Email => email::date_discs(size, &self.ctx),
+            FaceKind::Quantieme => quantieme::date_discs(size, &self.ctx),
+            FaceKind::Aviateur => aviateur::date_discs(size, &self.ctx),
+            FaceKind::Guilloche => guilloche::date_discs(size, &self.ctx),
+            FaceKind::Octogone => octogone::date_discs(size, &self.ctx),
+            FaceKind::Plongeur => plongeur::date_discs(size, &self.ctx),
+            FaceKind::Grande | FaceKind::Opaline | FaceKind::Nuit | FaceKind::Bauhaus => Vec::new(),
+        };
+        let mut layers = vec![dial];
+        for disc in discs {
+            let mut frame = Frame::with_bounds(renderer, disc.aperture());
+            disc.draw(&mut frame);
+            layers.push(frame.into_geometry());
+        }
+        layers.push(moving.into_geometry());
+        layers
     }
 }

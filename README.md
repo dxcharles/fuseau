@@ -31,7 +31,7 @@ The first build downloads dependencies. City search and timekeeping run offline.
 - Press **Ctrl+K** or **⌘K** to search 34,274 cities. Try `Madras`, `Kathmandu` or `Europe/Paris`. Arrow keys and Enter select a result.
 - The first watch follows the system time zone. Hover over it to choose a home city or switch back to **Use system**. Day labels always compare with the computer’s local date.
 - Drag a watch to reorder it. Escape cancels a drag. After removing a watch, choose **Undo** to restore it.
-- Hover over a watch to set its face, case metal, and the finish of its hands and lettering. **Face for all** and **Case for all** clear the corresponding individual choices.
+- Rest the pointer on a watch to set its face, case metal, and the finish of its hands and lettering. The controls appear after a moment and put themselves away when left idle. Guilloché also offers a date window. **Face for all** and **Case for all** clear the corresponding individual choices.
 - Choose one of six window themes and three sizes. The opacity slider appears when the renderer reports transparency support.
 
 ## The collection
@@ -41,14 +41,14 @@ The first build downloads dependencies. City search and timekeeping run offline.
 | Face | Details |
 | --- | --- |
 | Émail | Enamel dial, blued hands and date window |
-| Guilloché | Engine-turned centre, Roman numerals and small seconds |
+| Guilloché | Engine-turned centre, Roman numerals, small seconds and an optional date |
 | Grande Complication | Perpetual calendar, moon phase and one-minute tourbillon |
 | Nuit | Starry blue dial and leaf hands |
 | Quantième | Oversized date and simulated power reserve |
 | Bauhaus | Fine numerals and small seconds |
 | Octogone | Eight-sided bezel and textured blue dial |
 | Opaline | Applied markers and faceted gold hands |
-| Aviateur | Luminous numerals and an eight-day reserve |
+| Aviateur | Luminous numerals, date and an eight-day reserve |
 | Plongeur | Minute bezel and luminous markers |
 
 ## Settings and limitations
@@ -61,7 +61,7 @@ Preferences live in `settings.ron` in the platform configuration directory. If F
 | macOS | `~/Library/Application Support/Fuseau` |
 | Linux | `$XDG_CONFIG_HOME/fuseau` or `~/.config/fuseau` |
 
-The moon phase and power reserves are simulations. Daytime runs from 06:00 to 18:00 local time. Changes to the system zone are checked about once a minute while running. Graphics support varies by driver and compositor. Try `ICED_BACKEND=tiny-skia` for software rendering. It uses a solid background.
+The moon phase and power reserves are simulations. The reserves are wound by hand at 08:00, the Aviateur only once its eight days have run out. Date discs creep through the late evening and snap over at midnight; the Quantième’s outsize date jumps in an instant. Daytime runs from 06:00 to 18:00 local time. Changes to the system zone are checked about once a minute while running. Graphics support varies by driver and compositor. Try `ICED_BACKEND=tiny-skia` for software rendering. It uses a solid background.
 
 ## Running the tests and rendering the gallery
 

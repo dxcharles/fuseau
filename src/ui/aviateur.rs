@@ -1,7 +1,8 @@
 //! "Aviateur" — a large pilot's watch in the observation-watch tradition:
 //! bead-blasted steel case, matte black dial, a
 //! triangle flanked by two dots at 12, bold luminous numerals, propeller
-//! hands, an eight-day power reserve at 3, day/night at 9 and a date at 6.
+//! hands, an eight-day power reserve at 3, day/night at 9 and a date at 6
+//! whose disc creeps through the evening and snaps over at midnight.
 //!
 //! The numerals are drawn as geometric strokes rather than set in a font:
 //! the bundled faces are serif, and a cockpit dial wants plain sans figures.
@@ -9,12 +10,12 @@
 use std::f32::consts::TAU;
 
 use iced::widget::canvas::{Frame, Path, Stroke};
-use iced::{Color, Point, Size};
+use iced::{Color, Point, Size, Vector};
 
 use super::common::*;
 use super::face::Context;
 use super::fonts;
-use crate::complications::eight_day_reserve;
+use crate::complications::{date_disc_offset, eight_day_reserve};
 
 const DIAL_CENTER: Color = rgb(0x1E, 0x1F, 0x23);
 const DIAL_EDGE: Color = rgb(0x0B, 0x0C, 0x0E);
@@ -114,7 +115,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
         ctx.reading.is_day(),
         case.mid,
     );
-    draw_date(frame, &g, ctx.reading.day_of_month(), case);
+    draw_date_aperture(frame, &g);
 }
 
 fn draw_reserve_scale(frame: &mut Frame, g: &Geom, print: Color) {
@@ -161,20 +162,65 @@ fn draw_reserve_scale(frame: &mut Frame, g: &Geom, print: Color) {
     );
 }
 
-/// White figures on a black date disc, in a steel frame.
-fn draw_date(frame: &mut Frame, g: &Geom, day: i8, case: Metal) {
+const DATE_SIZE: (f32, f32) = (0.156, 0.112);
+const DATE_DISC: Color = rgb(0x12, 0x13, 0x15);
+
+/// The date at 6: an aperture cut through the dial with chamfered edges,
+/// over a matte black date disc a shade off the dial's.
+fn draw_date_aperture(frame: &mut Frame, g: &Geom) {
     let r = g.dial;
     let center = g.at(0.0, DATE_Y);
-    let size = Size::new(r * 0.15, r * 0.11);
-    let pad = r * 0.012;
-    let tl = Point::new(center.x - size.width / 2.0, center.y - size.height / 2.0);
+    let (hw, hh) = (r * DATE_SIZE.0 / 2.0, r * DATE_SIZE.1 / 2.0);
+    let chamfer = r * 0.013;
+    // Chamfered edges of the cut: those under the top and left turn from
+    // the light, those along the bottom and right catch it.
+    let corner = |sx: f32, sy: f32, grow: f32| {
+        Point::new(center.x + sx * (hw + grow), center.y + sy * (hh + grow))
+    };
+    let facet = |from: (f32, f32), to: (f32, f32)| {
+        Path::new(|b| {
+            b.move_to(corner(from.0, from.1, chamfer));
+            b.line_to(corner(to.0, to.1, chamfer));
+            b.line_to(corner(to.0, to.1, 0.0));
+            b.line_to(corner(from.0, from.1, 0.0));
+            b.close();
+        })
+    };
+    for (path, color) in [
+        (facet((-1.0, -1.0), (1.0, -1.0)), rgb(0x04, 0x04, 0x05)),
+        (facet((-1.0, -1.0), (-1.0, 1.0)), rgb(0x09, 0x09, 0x0B)),
+        (facet((1.0, -1.0), (1.0, 1.0)), rgb(0x3A, 0x3C, 0x42)),
+        (facet((-1.0, 1.0), (1.0, 1.0)), rgb(0x4E, 0x51, 0x58)),
+    ] {
+        frame.fill(&path, color);
+    }
     frame.fill_rectangle(
-        Point::new(tl.x - pad, tl.y - pad),
-        Size::new(size.width + 2.0 * pad, size.height + 2.0 * pad),
-        case.mid,
+        corner(-1.0, -1.0, 0.0),
+        Size::new(2.0 * hw, 2.0 * hh),
+        DATE_DISC,
     );
-    frame.fill_rectangle(tl, size, rgb(0x10, 0x11, 0x13));
-    draw_number(frame, &day.to_string(), center, r * 0.065, 0.14, PRINT);
+}
+
+/// The date disc behind the aperture at 6, white figures on black. Under
+/// a window at 6 the disc's rim moves from left to right.
+pub fn date_discs(size: Size, ctx: &Context) -> Vec<DateDisc> {
+    let g = Geom::new(size);
+    let r = g.dial;
+    let rd = ctx.reading;
+    vec![DateDisc {
+        center: g.at(0.0, DATE_Y),
+        size: Size::new(r * DATE_SIZE.0, r * DATE_SIZE.1),
+        travel: Vector::new(r * 0.15, 0.0),
+        ground: DATE_DISC,
+        figures: Figures::Sans {
+            height: r * 0.068,
+            weight: 0.14,
+            color: PRINT,
+        },
+        texts: DateDisc::days(rd.date),
+        offset: date_disc_offset(rd.hour, rd.minute, rd.seconds) as f32,
+        shade: 0.55,
+    }]
 }
 
 // ------------------------------------------------------------------ hands

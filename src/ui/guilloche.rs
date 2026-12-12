@@ -1,17 +1,19 @@
 //! "Guilloché" — an engine-turned dress watch in the classical tradition:
 //! rose-gold case, silvered dial with a hobnail ("clous de Paris") centre,
 //! a satin chapter ring of Roman numerals read from the centre, beaded
-//! borders, an off-centre small seconds in basket weave, blued pomme hands
-//! and the signature on a plaque under 12.
+//! borders, an off-centre small seconds in basket weave, blued pomme hands,
+//! the signature on a plaque under 12 and, at the owner's choice, a date
+//! at 3 in a bevelled gold frame.
 
 use std::f32::consts::{FRAC_PI_4, TAU};
 
 use iced::widget::canvas::{Frame, Path, Stroke};
-use iced::{Color, Point};
+use iced::{Color, Point, Size, Vector};
 
 use super::common::*;
 use super::face::Context;
 use super::fonts;
+use crate::complications::date_disc_offset;
 
 const SILVER: Color = rgb(0xE4, 0xE4, 0xE0);
 const SATIN_LIGHT: Color = rgb(0xF4, 0xF4, 0xF1);
@@ -27,6 +29,8 @@ const SECONDS_Y: f32 = 0.41;
 const SECONDS_R: f32 = 0.215;
 const DAY_NIGHT_X: f32 = -0.335;
 const DAY_NIGHT_Y: f32 = 0.235;
+const DATE_X: f32 = 0.43;
+const DATE_SIZE: (f32, f32) = (0.175, 0.135);
 
 const NUMERALS: [&str; 12] = [
     "XII", "I", "II", "III", "IIII", "V", "VI", "VII", "VIII", "IX", "X", "XI",
@@ -54,7 +58,38 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     draw_plaque(frame, &g, ink);
     draw_day_night(frame, &g, ctx.reading.is_day(), case);
     draw_seconds_dial(frame, &g, ink);
+    if ctx.date {
+        bevelled_date_window(
+            frame,
+            g.at(DATE_X, 0.0),
+            Size::new(r * DATE_SIZE.0, r * DATE_SIZE.1),
+            case,
+        );
+    }
     inner_shadow(frame, g.c, r, r * 0.008, 0.10);
+}
+
+/// The date disc behind the optional window at 3.
+pub fn date_discs(size: Size, ctx: &Context) -> Vec<DateDisc> {
+    if !ctx.date {
+        return Vec::new();
+    }
+    let g = Geom::new(size);
+    let r = g.dial;
+    let rd = ctx.reading;
+    vec![DateDisc {
+        center: g.at(DATE_X, 0.0),
+        size: Size::new(r * DATE_SIZE.0, r * DATE_SIZE.1),
+        travel: Vector::new(0.0, -r * 0.155),
+        ground: DATE_DISC_WHITE,
+        figures: Figures::Serif {
+            size: r * 0.115,
+            color: INK,
+        },
+        texts: DateDisc::days(rd.date),
+        offset: date_disc_offset(rd.hour, rd.minute, rd.seconds) as f32,
+        shade: 0.30,
+    }]
 }
 
 /// Circular-grained satin ring carrying the hours.

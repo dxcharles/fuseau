@@ -27,6 +27,9 @@ pub struct WatchConfig {
     /// Finish of the dial lettering; None leaves it as designed.
     #[serde(default)]
     pub lettering: Option<String>,
+    /// Show the date window on faces where it is optional (Guilloché).
+    #[serde(default)]
+    pub date: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -63,6 +66,9 @@ pub struct Settings {
     /// Finish of the home watch's dial lettering.
     #[serde(default)]
     pub home_lettering: Option<String>,
+    /// Show the optional date window on the home watch.
+    #[serde(default)]
+    pub home_date: bool,
     /// How solid the window background is: 1 opaque, lower lets the
     /// desktop show through around the watches.
     #[serde(default = "default_opacity")]
@@ -157,6 +163,7 @@ impl Settings {
                 case: None,
                 hands: None,
                 lettering: None,
+                date: false,
             })
             .collect();
         Self {
@@ -171,6 +178,7 @@ impl Settings {
             home_case: None,
             home_hands: None,
             home_lettering: None,
+            home_date: false,
             opacity: default_opacity(),
         }
     }

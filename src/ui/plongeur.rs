@@ -6,11 +6,12 @@
 use std::f32::consts::TAU;
 
 use iced::widget::canvas::{Frame, Path, Stroke};
-use iced::{Color, Point, Size};
+use iced::{Color, Point, Size, Vector};
 
 use super::common::*;
 use super::face::Context;
 use super::fonts;
+use crate::complications::date_disc_offset;
 
 const DIAL_CENTER: Color = rgb(0x1C, 0x1D, 0x21);
 const DIAL_EDGE: Color = rgb(0x0A, 0x0B, 0x0D);
@@ -119,10 +120,28 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
         frame,
         g.polar(r * 0.735, TAU / 4.0),
         Size::new(r * 0.21, r * 0.16),
-        r * 0.135,
-        &ctx.reading.day_of_month().to_string(),
         WHITE_GOLD.mid,
     );
+}
+
+/// The date disc behind the window at 3.
+pub fn date_discs(size: Size, ctx: &Context) -> Vec<DateDisc> {
+    let g = Geom::new(size);
+    let r = g.dial * OPENING;
+    let rd = ctx.reading;
+    vec![DateDisc {
+        center: g.polar(r * 0.735, TAU / 4.0),
+        size: Size::new(r * 0.21, r * 0.16),
+        travel: Vector::new(0.0, -r * 0.184),
+        ground: DATE_DISC_WHITE,
+        figures: Figures::Serif {
+            size: r * 0.135,
+            color: INK,
+        },
+        texts: DateDisc::days(rd.date),
+        offset: date_disc_offset(rd.hour, rd.minute, rd.seconds) as f32,
+        shade: 0.22,
+    }]
 }
 
 /// The timing bezel: a black insert engraved with a sixty-minute scale,

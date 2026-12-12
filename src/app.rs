@@ -111,6 +111,8 @@ struct Watch {
     case: CaseMetal,
     hands: Finish,
     lettering: Finish,
+    /// Show the date window where the face makes it optional.
+    date: bool,
     /// South of the equator the moon waxes from the left.
     southern: bool,
     reading: Reading,
@@ -138,6 +140,7 @@ impl Watch {
             case: CaseMetal::Original,
             hands: Finish::Original,
             lettering: Finish::Original,
+            date: false,
             southern,
             reading,
             dial: canvas::Cache::new(),
@@ -236,6 +239,8 @@ pub enum Message {
     SetWatchHands(Option<u64>, Finish),
     /// Set the finish of one watch's dial lettering (None: the home watch).
     SetWatchLettering(Option<u64>, Finish),
+    /// Show or hide one watch's optional date window (None: the home watch).
+    SetWatchDate(Option<u64>, bool),
     /// Set one watch's face (None: the home watch).
     SetWatchFace(Option<u64>, FaceKind),
     SetSize(WatchSize),
@@ -332,6 +337,7 @@ impl App {
             case,
             hands: finish(settings.home_hands.as_deref()),
             lettering: lettering(settings.home_lettering.as_deref()),
+            date: settings.home_date,
             ..Watch::new(None, title, tz, face, southern, now, local_tz)
         }
     }
@@ -376,6 +382,7 @@ impl App {
                     case: Self::resolve_case(&self.settings, w.case.as_deref()),
                     hands: finish(w.hands.as_deref()),
                     lettering: lettering(w.lettering.as_deref()),
+                    date: w.date,
                     ..Watch::new(
                         Some(w.id),
                         title,
@@ -683,6 +690,19 @@ impl App {
                 self.persist();
                 self.rebuild();
             }
+            Message::SetWatchDate(id, date) => {
+                self.touch();
+                match id {
+                    None => self.settings.home_date = date,
+                    Some(id) => {
+                        if let Some(w) = self.settings.watches.iter_mut().find(|w| w.id == id) {
+                            w.date = date;
+                        }
+                    }
+                }
+                self.persist();
+                self.rebuild();
+            }
             Message::SetWatchFace(id, face) => {
                 self.touch();
                 let face = Some(face.id().to_string());
@@ -724,6 +744,7 @@ impl App {
                     case: None,
                     hands: None,
                     lettering: None,
+                    date: false,
                 });
                 self.toast = Some(Toast {
                     message: format!("Added {name}"),
@@ -950,6 +971,17 @@ impl App {
         ]
         .spacing(4)
         .align_x(Right);
+        // Offered only on faces where the date window is optional.
+        let pickers = if w.face.optional_date() {
+            pickers.push(switch(
+                p,
+                "Date",
+                w.date,
+                Message::SetWatchDate(id, !w.date),
+            ))
+        } else {
+            pickers
+        };
         let chips = match w.id {
             Some(id) => row![
                 chip(p, "‹", Message::Move(id, -1)),
@@ -1026,7 +1058,7 @@ impl App {
     }
 
     /// The tourbillon runs continuously, as does a reserve hand while its
-    /// watch is wound. Ordinary hands settle about 30 ms into each 125 ms
+    /// watch is wound and a date disc snapping over at midnight. Ordinary hands settle about 30 ms into each 125 ms
     /// beat, then the canvas can sleep.
     fn next_frame(&self) -> Instant {
         if std::iter::once(&self.home)
@@ -1037,13 +1069,16 @@ impl App {
         }
         if std::iter::once(&self.home).chain(&self.watches).any(|w| {
             let r = &w.reading;
-            match w.face {
-                FaceKind::Aviateur => {
-                    complications::eight_day_winding(r.date, r.hour, r.minute, r.seconds)
+            complications::date_snapping(r.hour, r.minute, r.seconds)
+                || match w.face {
+                    FaceKind::Aviateur => {
+                        complications::eight_day_winding(r.date, r.hour, r.minute, r.seconds)
+                    }
+                    FaceKind::Quantieme => {
+                        complications::daily_winding(r.hour, r.minute, r.seconds)
+                    }
+                    _ => false,
                 }
-                FaceKind::Quantieme => complications::daily_winding(r.hour, r.minute, r.seconds),
-                _ => false,
-            }
         }) {
             return self.last_frame;
         }
@@ -1058,6 +1093,7 @@ impl App {
             case: w.case.metal(),
             hands: w.hands,
             lettering: w.lettering,
+            date: w.date,
             reading: r,
             angles: hand_angles(r.hour, r.minute, r.seconds, esc),
             calendar: Calendar::new(r.date),
@@ -1364,6 +1400,69 @@ fn toggle(p: Palette, label: &str, active: bool, on_press: Message) -> Element<'
 enum Look {
     Header,
     OnWatch,
+}
+
+/// A labelled on/off switch on a plate, to sit over a watch with the
+/// swatch rows.
+fn switch<'a>(p: Palette, label: &'a str, on: bool, on_press: Message) -> Element<'a, Message> {
+    let knob = container(text(""))
+        .width(10)
+        .height(10)
+        .style(move |_| container::Style {
+            background: Some(if on { p.label } else { p.muted }.into()),
+            border: Border {
+                radius: 5.0.into(),
+                ..Border::default()
+            },
+            ..Default::default()
+        });
+    let track = container(knob)
+        .width(26)
+        .height(14)
+        .padding(2)
+        .align_x(if on { Right } else { iced::Left })
+        .style(move |_| container::Style {
+            background: Some(
+                Color {
+                    a: if on { 0.75 } else { 0.15 },
+                    ..p.accent
+                }
+                .into(),
+            ),
+            border: Border {
+                radius: 7.0.into(),
+                width: 1.0,
+                color: Color { a: 0.6, ..p.accent },
+            },
+            ..Default::default()
+        });
+    button(
+        row![text(label).size(11).color(p.muted), track]
+            .spacing(6)
+            .align_y(Center),
+    )
+    .on_press(on_press)
+    .padding([4, 10])
+    .style(move |_, status| button::Style {
+        background: Some(
+            Color {
+                a: if matches!(status, button::Status::Hovered) {
+                    0.97
+                } else {
+                    0.88
+                },
+                ..p.chip
+            }
+            .into(),
+        ),
+        border: Border {
+            radius: 14.0.into(),
+            width: 1.0,
+            color: Color { a: 0.5, ..p.accent },
+        },
+        ..button::Style::default()
+    })
+    .into()
 }
 
 /// A watch's finish from its stored id; unknown or absent keeps the

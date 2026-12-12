@@ -10,12 +10,12 @@
 use std::f32::consts::TAU;
 
 use iced::widget::canvas::{Frame, Path, Stroke};
-use iced::{Color, Point, Size};
+use iced::{Color, Point, Size, Vector};
 
 use super::common::*;
 use super::face::Context;
 use super::fonts;
-use crate::complications::{RESERVE_HOURS, power_reserve};
+use crate::complications::{RESERVE_HOURS, date_jump_offset, power_reserve};
 
 const SILVER_CENTER: Color = rgb(0xEE, 0xEC, 0xE6);
 const SILVER_EDGE: Color = rgb(0xD3, 0xD0, 0xC8);
@@ -48,7 +48,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     inner_shadow(frame, g.c, r, r * 0.008, 0.10);
 
     draw_time_dial(frame, &g, case, ctx.print(PRINT));
-    draw_outsize_date(frame, &g, ctx.reading.day_of_month(), case);
+    draw_outsize_date(frame, &g, case);
     draw_reserve_scale(frame, &g, ctx.print(PRINT));
     day_night_aperture(
         frame,
@@ -115,7 +115,7 @@ fn draw_time_dial(frame: &mut Frame, g: &Geom, case: Metal, print: Color) {
 }
 
 /// Two windows side by side in an applied gold frame.
-fn draw_outsize_date(frame: &mut Frame, g: &Geom, day: i8, case: Metal) {
+fn draw_outsize_date(frame: &mut Frame, g: &Geom, case: Metal) {
     let r = g.dial;
     let cell = Size::new(r * 0.165, r * 0.215);
     let gap = r * 0.030;
@@ -141,19 +141,42 @@ fn draw_outsize_date(frame: &mut Frame, g: &Geom, day: i8, case: Metal) {
         metal_fill(center, fw / 2.0, [case.light, case.mid, case.bezel], true),
     );
 
-    let tens = (day / 10).to_string();
-    let units = (day % 10).to_string();
     let dx = (cell.width + gap) / 2.0;
-    for (x, digit) in [(-dx, &tens), (dx, &units)] {
-        date_window(
-            frame,
-            Point::new(center.x + x, center.y),
-            cell,
-            r * 0.20,
-            digit,
-            case.dark,
-        );
+    for x in [-dx, dx] {
+        date_window(frame, Point::new(center.x + x, center.y), cell, case.dark);
     }
+}
+
+/// The two discs of the outsize date: tens on the left, units on the
+/// right. Each is thrown over in an instant at midnight, and only when its
+/// own figure changes.
+pub fn date_discs(size: Size, ctx: &Context) -> Vec<DateDisc> {
+    let g = Geom::new(size);
+    let r = g.dial;
+    let rd = ctx.reading;
+    let cell = Size::new(r * 0.165, r * 0.215);
+    let dx = (cell.width + r * 0.030) / 2.0;
+    let center = g.at(0.0, DATE_Y);
+    let days = DateDisc::days(rd.date).map(|d| d.parse::<u8>().unwrap_or(1));
+    let jump = date_jump_offset(rd.hour, rd.minute, rd.seconds) as f32;
+    let disc = |x: f32, digit: fn(u8) -> u8| {
+        let texts = days.map(|d| digit(d).to_string());
+        DateDisc {
+            center: Point::new(center.x + x, center.y),
+            size: cell,
+            travel: Vector::new(-cell.width * 1.1, 0.0),
+            ground: DATE_DISC_WHITE,
+            figures: Figures::Serif {
+                size: r * 0.20,
+                color: INK,
+            },
+            // A disc whose figure is the same as yesterday's stays put.
+            offset: if texts[0] == texts[1] { 0.0 } else { jump },
+            texts,
+            shade: 0.22,
+        }
+    };
+    vec![disc(-dx, |d| d / 10), disc(dx, |d| d % 10)]
 }
 
 fn draw_reserve_scale(frame: &mut Frame, g: &Geom, print: Color) {

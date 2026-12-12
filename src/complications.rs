@@ -156,6 +156,61 @@ pub fn tourbillon(seconds: f64, esc: &Escapement) -> Tourbillon {
     }
 }
 
+// ------------------------------------------------------------ date change
+
+/// Hours before midnight at which the date finger meets the disc.
+const DATE_CREEP_HOURS: f64 = 1.75;
+
+/// How far the finger pushes the disc, in date steps, before the jumper
+/// rides over its tooth and snaps the disc the rest of the way.
+const DATE_CREEP: f64 = 0.42;
+
+/// Time the jumper takes to seat the disc at midnight, seconds.
+const DATE_SNAP_SECONDS: f64 = 0.4;
+
+/// Position of a semi-instantaneous date disc relative to today's date,
+/// in date steps. Through the late evening the finger slowly pushes the
+/// disc towards tomorrow (0 up to `DATE_CREEP`); at midnight the jumper
+/// throws it onto the new date, where it arrives from behind (negative)
+/// and settles with a slight bounce.
+pub fn date_disc_offset(hour: u8, minute: u8, seconds: f64) -> f64 {
+    let now = hour as f64 + minute as f64 / 60.0 + seconds / 3600.0;
+    let to_midnight = 24.0 - now;
+    if to_midnight < DATE_CREEP_HOURS {
+        // The finger meets the tooth gently, then drives it steadily.
+        let p = 1.0 - to_midnight / DATE_CREEP_HOURS;
+        return DATE_CREEP * p.powf(1.5);
+    }
+    -(1.0 - DATE_CREEP) * jumper_travel_left(now * 3600.0)
+}
+
+/// Position of an instantaneous date disc (an outsize date) relative to
+/// the figure now due, in steps: a spring is charged through the day and
+/// throws the disc a whole step at midnight, so it never creeps.
+pub fn date_jump_offset(hour: u8, minute: u8, seconds: f64) -> f64 {
+    let now = hour as f64 + minute as f64 / 60.0 + seconds / 3600.0;
+    -jumper_travel_left(now * 3600.0)
+}
+
+/// Share of its throw a date disc still has to go, `t` seconds after
+/// midnight: 1 as the jumper lets go, 0 once seated.
+fn jumper_travel_left(t: f64) -> f64 {
+    if t >= DATE_SNAP_SECONDS {
+        return 0.0;
+    }
+    // An underdamped spring: there in about 0.1 s, one small bounce.
+    let (zeta, omega) = (0.55_f64, 55.0_f64);
+    let wd = omega * (1.0 - zeta * zeta).sqrt();
+    let ring = (wd * t).cos() + zeta / (1.0 - zeta * zeta).sqrt() * (wd * t).sin();
+    (-zeta * omega * t).exp() * ring
+}
+
+/// True while the date disc is snapping over: it then moves between beats,
+/// so the dial needs every frame.
+pub fn date_snapping(hour: u8, minute: u8, seconds: f64) -> bool {
+    hour == 0 && minute == 0 && seconds < DATE_SNAP_SECONDS
+}
+
 // ---------------------------------------------------------- power reserve
 
 /// Running time of a fully wound mainspring, hours.
@@ -259,6 +314,33 @@ fn winding_progress(t: f64, count: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn date_creeps_through_the_evening_then_snaps_at_midnight() {
+        use super::{DATE_CREEP, date_disc_offset as d, date_snapping};
+        assert_eq!(d(12, 0, 0.0), 0.0);
+        assert_eq!(d(22, 14, 59.0), 0.0);
+        // The finger pushes the disc slowly, ever further…
+        let (a, b, c) = (d(22, 30, 0.0), d(23, 15, 0.0), d(23, 59, 59.9));
+        assert!(0.0 < a && a < b && b < c, "{a} {b} {c}");
+        assert!((c - DATE_CREEP).abs() < 1e-3, "{c}");
+        // …and at midnight the same disc position reads from the new date.
+        assert!((d(0, 0, 0.0) - (DATE_CREEP - 1.0)).abs() < 1e-9);
+        // The jumper has it nearly home within a tenth of a second, with a
+        // small bounce past, and at rest soon after.
+        assert!(d(0, 0, 0.1).abs() < 0.08, "{}", d(0, 0, 0.1));
+        assert!((0..40).any(|k| d(0, 0, k as f64 / 100.0) > 0.01));
+        assert!(d(0, 0, 0.39).abs() < 1e-3);
+        assert_eq!(d(0, 0, 0.4), 0.0);
+        assert!(date_snapping(0, 0, 0.2));
+        assert!(!date_snapping(0, 0, 0.5));
+        assert!(!date_snapping(23, 59, 59.9));
+        // An outsize date is thrown a whole step, and never creeps.
+        use super::date_jump_offset as j;
+        assert_eq!((j(23, 59, 59.9), j(12, 0, 0.0)), (0.0, 0.0));
+        assert!((j(0, 0, 0.0) + 1.0).abs() < 1e-9);
+        assert!(j(0, 0, 0.1).abs() < 0.15);
+    }
+
     #[test]
     fn eight_day_reserve_runs_out_then_is_wound() {
         use super::eight_day_reserve as w;
