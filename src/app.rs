@@ -159,6 +159,8 @@ pub enum SearchMode {
     Add,
     /// Choose the city the home watch is named after.
     Home,
+    /// Choose another city for the watch with this id.
+    Change(u64),
 }
 
 struct Search {
@@ -753,6 +755,14 @@ impl App {
                 });
             }
             SearchMode::Home => self.settings.home = Some(city),
+            SearchMode::Change(id) => {
+                // The watch keeps its place, face and finishes; a name the
+                // user gave the old city no longer applies.
+                if let Some(w) = self.settings.watches.iter_mut().find(|w| w.id == id) {
+                    w.city = city;
+                    w.label = None;
+                }
+            }
         }
         self.persist();
         self.rebuild();
@@ -901,12 +911,28 @@ impl App {
         .height(size);
 
         let plate = self.plate();
+        // The city name is a button: it opens the search to choose another
+        // city (and so time zone) for this watch. A button takes the press,
+        // so it doesn't pick the watch up.
+        let change = Message::OpenSearch(match w.id {
+            Some(id) => SearchMode::Change(id),
+            None => SearchMode::Home,
+        });
+        let title = button(text(&w.title).size(26).font(fonts::LABEL_ITALIC))
+            .on_press(change)
+            .padding(0)
+            .style(move |_, status| button::Style {
+                background: None,
+                text_color: if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+                    p.accent
+                } else {
+                    p.label
+                },
+                ..button::Style::default()
+            });
         let caption = container(
             column![
-                text(&w.title)
-                    .size(26)
-                    .font(fonts::LABEL_ITALIC)
-                    .color(p.label),
+                title,
                 text(format!(
                     "{:02}:{:02}  ·  {}  ·  {}",
                     r.hour,
@@ -1108,6 +1134,7 @@ impl App {
         let title = match s.mode {
             SearchMode::Add => "Add a city",
             SearchMode::Home => "Choose your home city",
+            SearchMode::Change(_) => "Change this watch's city",
         };
         let input = text_input("City, region, country or time zone…", &s.query)
             .id(search_input_id())

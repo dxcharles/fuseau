@@ -124,6 +124,23 @@ fn watch_gallery() {
 }
 
 #[test]
+fn changing_a_city_keeps_the_watch() {
+    let mut app = scene();
+    let before = app.settings.watches[1].clone();
+    app.settings.watches[1].label = Some("Old name".into());
+    let tokyo = crate::settings::find_city("Tokyo", "Asia/Tokyo");
+    app.pick(SearchMode::Change(before.id), tokyo.clone());
+    let after = &app.settings.watches[1];
+    assert_eq!(after.city, tokyo);
+    assert_eq!(
+        (after.id, &after.face, &after.label),
+        (before.id, &before.face, &None)
+    );
+    assert_eq!(app.watches[1].title, "Tokyo");
+    assert_eq!(app.settings.watches.len(), 9);
+}
+
+#[test]
 fn day_labels_and_read_only_edits() {
     assert_eq!(day_word(2), "In 2 days");
     assert_eq!(day_word(-2), "2 days ago");
