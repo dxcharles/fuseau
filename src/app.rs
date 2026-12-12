@@ -252,6 +252,7 @@ pub enum Message {
     SetSize(WatchSize),
     /// The window has opened: find out whether it can be see-through.
     WindowOpened(window::Id),
+    WindowResized(window::Id),
     SeeThrough(bool),
     /// Background opacity while the slider is dragged…
     SetOpacity(f32),
@@ -744,7 +745,19 @@ impl App {
                 self.persist();
             }
             Message::WindowOpened(id) => {
-                return window::run(id, crate::transparency::supported).map(Message::SeeThrough);
+                return window::run(id, |window| {
+                    let yes = crate::transparency::supported(window);
+                    if yes {
+                        crate::transparency::clear_backing(window);
+                    }
+                    yes
+                })
+                .map(Message::SeeThrough);
+            }
+            Message::WindowResized(id) => {
+                if self.see_through {
+                    return window::run(id, crate::transparency::clear_backing).discard();
+                }
             }
             Message::SeeThrough(yes) => self.see_through = yes,
             Message::SetOpacity(opacity) => self.settings.opacity = opacity,
@@ -792,6 +805,7 @@ impl App {
     pub fn subscription(&self) -> Subscription<Message> {
         Subscription::batch([
             window::open_events().map(Message::WindowOpened),
+            window::resize_events().map(|(id, _)| Message::WindowResized(id)),
             event::listen_with(on_event),
         ])
     }

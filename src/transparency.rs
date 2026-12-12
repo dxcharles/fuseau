@@ -92,3 +92,69 @@ fn vulkan_has_alpha(window: &dyn Window, chosen: &wgpu::AdapterInfo) -> bool {
                 })
         })
 }
+
+/// Clears the layer Windows keeps underneath the picture we draw.
+///
+/// A window on Windows owns a bitmap of its own, which the desktop shows
+/// behind the GPU surface. winit asks for it to be treated as clear, but
+/// after a resize part of it comes back opaque white, and a translucent
+/// background then shows that instead of the desktop. Black, painted
+/// through GDI, carries no alpha and so reads as clear again.
+///
+/// macOS, X11 and Wayland keep no such layer: there is nothing to clear.
+#[cfg(windows)]
+pub fn clear_backing(window: &dyn Window) {
+    use std::ffi::c_void;
+    use wgpu::rwh::RawWindowHandle;
+
+    #[repr(C)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+    const BLACK_BRUSH: i32 = 4;
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetDC(window: *mut c_void) -> *mut c_void;
+        fn ReleaseDC(window: *mut c_void, dc: *mut c_void) -> i32;
+        fn GetClientRect(window: *mut c_void, rect: *mut Rect) -> i32;
+        fn FillRect(dc: *mut c_void, rect: *const Rect, brush: *mut c_void) -> i32;
+    }
+    #[link(name = "gdi32")]
+    unsafe extern "system" {
+        fn GetStockObject(object: i32) -> *mut c_void;
+    }
+
+    let Ok(handle) = window.window_handle() else {
+        return;
+    };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+        return;
+    };
+    let hwnd = handle.hwnd.get() as *mut c_void;
+    let mut area = Rect {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: `hwnd` is the live window iced handed us, on the thread that
+    // owns it; the device context is released before returning, and stock
+    // brushes need no cleanup.
+    unsafe {
+        let dc = GetDC(hwnd);
+        if dc.is_null() {
+            return;
+        }
+        if GetClientRect(hwnd, &mut area) != 0 {
+            FillRect(dc, &area, GetStockObject(BLACK_BRUSH));
+        }
+        ReleaseDC(hwnd, dc);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn clear_backing(_window: &dyn Window) {}
