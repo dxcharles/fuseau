@@ -2,6 +2,8 @@
 
 A mechanical world clock for Windows, macOS and Linux, written in Rust with iced. Each dial is drawn in code. The seconds hand ticks eight times a second, with a small recoil as the escapement settles.
 
+Fuseau is a personal homage to *haute horlogerie*.
+
 I **vibe-coded Fuseau with Claude** as a personal experiment in AI-generated software. I described how the watches should look and move, and Claude wrote the original code. I later used OpenAI Codex to review the code, fix bugs, and prepare the documentation.
 
 **Project status** — I may update Fuseau occasionally, but I’m not developing it actively. Feel free to fork it and modify it on your own.
