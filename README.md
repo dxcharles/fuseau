@@ -44,8 +44,10 @@ The first build downloads dependencies. City search and timekeeping run offline.
 - The first watch follows the system time zone. Hover over it to choose a home city or switch back to **Use system**. Day labels always compare with the computer’s local date.
 - Click a watch’s city name to give it another city and time zone. The watch keeps its place and its look.
 - Drag a watch to reorder it. Escape cancels a drag. After removing a watch, choose **Undo** to restore it.
-- Rest the pointer on a watch to set its face, case metal, dial colour, and the finish of its hands and lettering. Dials come in white, silver, champagne, salmon or black; the lettering turns pale or dark to suit. Hands can be blued steel, black, gold or rose gold. The controls appear after a moment and put themselves away when left idle. Guilloché also offers a date window. **Face for all** and **Case for all** clear the corresponding individual choices.
-- Choose one of six window themes and three sizes. The opacity slider appears when the renderer reports transparency support.
+- Rest the pointer on a watch to set its face, case metal, dial colour, and the finish of its hands and lettering. Dials come in white, silver, champagne, salmon or black; the lettering turns pale or dark to suit. Hands can be blued steel, black, gold or rose gold. The controls appear after a moment and put themselves away when left idle. Guilloché also offers a date window.
+- Click the gear, or press **Ctrl+,** or **⌘,**, for the settings. **Face** and **Case** there apply to every watch and clear the corresponding individual choices. Choose one of three sizes and six window themes. The opacity slider appears when the renderer reports transparency support.
+- Turn on **Full menu bar** in the settings to have the same controls along the top of the window.
+- Turn on **Auto-hide menu** in the settings to leave only the watches. Move the pointer to the top edge of the window to bring the menu back.
 
 ## The collection
 

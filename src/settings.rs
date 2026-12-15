@@ -79,6 +79,12 @@ pub struct Settings {
     /// desktop show through around the watches.
     #[serde(default = "default_opacity")]
     pub opacity: f32,
+    /// Hide the menu row until the pointer is at the top edge.
+    #[serde(default)]
+    pub auto_hide: bool,
+    /// Keep the settings for every watch and the window in the menu row.
+    #[serde(default)]
+    pub full_menu: bool,
 }
 
 fn version() -> u32 {
@@ -188,6 +194,8 @@ impl Settings {
             home_dial: None,
             home_date: false,
             opacity: default_opacity(),
+            auto_hide: false,
+            full_menu: false,
         }
     }
 
@@ -293,5 +301,6 @@ mod tests {
                 .unwrap();
         assert_eq!(s.watches[0].city.name, "Oslo");
         assert_eq!(s.next_id(), 4);
+        assert!(!s.auto_hide && !s.full_menu);
     }
 }

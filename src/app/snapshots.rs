@@ -213,6 +213,106 @@ fn one_tick_per_redraw_then_sleep_between_beats() {
     assert_eq!(redraw(&app, at + Duration::from_millis(76)).0.len(), 1);
 }
 
+/// The messages one event produces with the pointer at `at`.
+fn messages(app: &App, at: iced::Point, event: Event) -> Vec<Message> {
+    let mut renderer = renderer();
+    let mut ui = UserInterface::build(
+        app.view(),
+        iced::Size::new(1400.0, 900.0),
+        Default::default(),
+        &mut renderer,
+    );
+    let mut messages = Vec::new();
+    let mut send = |event, messages: &mut Vec<Message>| {
+        let _ = ui.update(
+            &[event],
+            mouse::Cursor::Available(at),
+            &mut renderer,
+            &mut iced_core::clipboard::Null,
+            messages,
+        );
+    };
+    if matches!(event, Event::Mouse(mouse::Event::ButtonReleased(_))) {
+        let press = mouse::Event::ButtonPressed(mouse::Button::Left);
+        send(Event::Mouse(press), &mut messages);
+    }
+    send(event, &mut messages);
+    messages
+}
+
+fn run_frames(app: &mut App, from: Instant, seconds: u64) -> Instant {
+    for n in 1..=seconds * 60 {
+        let _ = app.update(Message::Frame(from + Duration::from_millis(n * 1000 / 60)));
+    }
+    from + Duration::from_secs(seconds)
+}
+
+#[test]
+fn the_gear_opens_the_settings() {
+    let click = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+    let gear = iced::Point::new(1400.0 - 36.0 - 18.0, 39.0);
+    let mut app = scene();
+    let opened = messages(&app, gear, click.clone());
+    assert!(matches!(opened.as_slice(), [Message::ToggleSettings]));
+    let _ = app.update(Message::ToggleSettings);
+    // Inside the panel nothing closes it; on a watch, the click only closes.
+    assert!(messages(&app, iced::Point::new(1010.0, 90.0), click.clone()).is_empty());
+    let outside = messages(&app, iced::Point::new(168.0, 250.0), click);
+    assert!(matches!(outside.as_slice(), [Message::ToggleSettings]));
+    let _ = app.update(Message::CloseSearch);
+    assert!(!app.settings_open);
+}
+
+#[test]
+fn a_hiding_menu_leaves_the_watches_in_place() {
+    let mut app = scene();
+    app.settings.auto_hide = true;
+    let start = app.last_frame;
+    let hidden_at = run_frames(&mut app, start, 5);
+    assert!(!app.menu_sliding());
+    // Nothing to click where the row was…
+    let click = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+    let gear = iced::Point::new(1400.0 - 36.0 - 18.0, 39.0);
+    let found = messages(&app, gear, click.clone());
+    assert!(!found.iter().any(|m| matches!(m, Message::ToggleSettings)));
+    let hidden = render(&app, 1400, 900);
+    // …until the pointer reaches the edge. Same instant: same hands.
+    let _ = app.update(Message::Pointer(Some(3.0)));
+    for _ in 0..20 {
+        app.slide_menu(hidden_at, Duration::from_millis(16));
+    }
+    let found = messages(&app, gear, click);
+    assert!(matches!(found.as_slice(), [Message::ToggleSettings]));
+    let shown = render(&app, 1400, 900);
+    let row = 80 * 1400 * 4;
+    assert!(hidden.data()[..row] != shown.data()[..row]);
+    assert!(hidden.data()[row..] == shown.data()[row..]);
+}
+
+#[test]
+fn search_keeps_the_keyboard_when_a_toast_runs_out() {
+    use iced_core::widget::operation::{Outcome, focusable};
+    let mut renderer = renderer();
+    let mut app = scene();
+    app.warn_read_only();
+    let _ = app.update(Message::OpenSearch(SearchMode::Add));
+    let size = iced::Size::new(1400.0, 900.0);
+    let mut ui = UserInterface::build(app.view(), size, Default::default(), &mut renderer);
+    ui.operate(&renderer, &mut focusable::focus::<()>(search_input_id()));
+    let cache = ui.into_cache();
+    app.toast = None;
+    let mut ui = UserInterface::build(app.view(), size, cache, &mut renderer);
+    let mut count = focusable::count();
+    ui.operate(
+        &renderer,
+        &mut iced_core::widget::operation::black_box(&mut count),
+    );
+    let Outcome::Some(count) = iced_core::widget::Operation::finish(&count) else {
+        panic!("no outcome")
+    };
+    assert!(count.focused.is_some());
+}
+
 /// Generate an animated PNG from the actual escapement and drawing routines.
 #[test]
 #[ignore = "writes the README animation"]

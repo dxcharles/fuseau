@@ -21,6 +21,10 @@ use crate::time::{Reading, SmoothClock};
 use crate::ui::face::{CaseMetal, Context, DialColor, FaceKind, Finish, Metal, WatchFace};
 use crate::ui::fonts;
 use crate::ui::theme::{Palette, ThemeKind};
+
+mod menu_bar;
+mod settings_panel;
+
 const TOAST_DURATION: Duration = Duration::from_secs(8);
 /// How long the pointer rests on a watch before its controls appear, so
 /// they don't flash up while it merely passes over.
@@ -208,6 +212,9 @@ pub struct App {
     /// The renderer can show the desktop through the window. False until
     /// the window has opened and been asked.
     see_through: bool,
+    settings_open: bool,
+    /// The menu row, when it hides itself.
+    reveal: menu_bar::Reveal,
 }
 
 #[derive(Debug, Clone)]
@@ -258,6 +265,18 @@ pub enum Message {
     SetOpacity(f32),
     /// …saved once it is let go.
     OpacityChosen,
+    /// Open or close the settings panel.
+    ToggleSettings,
+    /// Let the menu row hide itself.
+    SetAutoHide(bool),
+    /// Show every setting in the menu row, or only the gear.
+    SetFullMenu(bool),
+    /// A dropdown in the menu row opened or closed.
+    MenuDropdown(bool),
+    /// Left button pressed anywhere (followed while the menu hides itself).
+    PointerDown,
+    /// Pointer height in the window, or None once it has left.
+    Pointer(Option<f32>),
     Undo,
     DismissToast,
 }
@@ -304,6 +323,8 @@ impl App {
             hover: None,
             theme,
             see_through: false,
+            settings_open: false,
+            reveal: menu_bar::Reveal::new(Instant::now()),
         };
         app.rebuild();
         if read_only {
@@ -484,6 +505,7 @@ impl App {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Frame(at) => {
+                self.slide_menu(at, at.saturating_duration_since(self.last_frame));
                 self.last_frame = at;
                 self.now = self.clock.now(at);
                 if at.saturating_duration_since(self.zone_checked) >= Duration::from_secs(60) {
@@ -509,6 +531,8 @@ impl App {
                 }
             }
             Message::OpenSearch(mode) => {
+                self.settings_open = false;
+                self.reveal.dropdown(false, self.last_frame);
                 self.search = Some(Search {
                     mode,
                     query: String::new(),
@@ -518,9 +542,12 @@ impl App {
                 return iced::widget::operation::focus(search_input_id());
             }
             Message::CloseSearch => {
-                // Esc cancels a drag first, then closes the search.
+                // Esc cancels a drag first, then closes the search or the
+                // settings; only one of those is ever open.
                 if let Some(drag) = self.drag.take() {
                     self.reorder(&drag.original);
+                } else if self.settings_open {
+                    return self.update(Message::ToggleSettings);
                 } else {
                     self.search = None;
                 }
@@ -553,6 +580,7 @@ impl App {
                 }
             }
             Message::DragEnd => {
+                self.reveal.pressed(false);
                 if let Some(drag) = self.drag.take() {
                     let now: Vec<u64> = self.settings.watches.iter().map(|w| w.id).collect();
                     if now != drag.original {
@@ -632,6 +660,8 @@ impl App {
                 self.rebuild();
             }
             Message::SetGlobalFace(face) => {
+                // Choosing closes the dropdown without another word.
+                self.reveal.dropdown(false, self.last_frame);
                 // "Match all": one face everywhere, overrides cleared.
                 self.settings.face = face.id().into();
                 self.settings.home_face = None;
@@ -642,6 +672,8 @@ impl App {
                 self.rebuild();
             }
             Message::SetTheme(theme) => {
+                // Choosing closes the dropdown without another word.
+                self.reveal.dropdown(false, self.last_frame);
                 self.settings.theme = theme.id().into();
                 self.theme = theme.iced_theme();
                 self.persist();
@@ -762,6 +794,28 @@ impl App {
             Message::SeeThrough(yes) => self.see_through = yes,
             Message::SetOpacity(opacity) => self.settings.opacity = opacity,
             Message::OpacityChosen => self.persist(),
+            Message::ToggleSettings => {
+                self.search = None;
+                self.settings_open = !self.settings_open;
+                self.reveal.dropdown(false, self.last_frame);
+            }
+            Message::SetAutoHide(on) => {
+                self.settings.auto_hide = on;
+                self.reveal = menu_bar::Reveal::new(self.last_frame);
+                self.toast = on.then(|| Toast {
+                    message: "Move the pointer to the top edge to bring the menu back.".into(),
+                    undo: None,
+                    until: self.last_frame + TOAST_DURATION,
+                });
+                self.persist();
+            }
+            Message::SetFullMenu(on) => {
+                self.settings.full_menu = on;
+                self.persist();
+            }
+            Message::MenuDropdown(open) => self.reveal.dropdown(open, self.last_frame),
+            Message::PointerDown => self.reveal.pressed(true),
+            Message::Pointer(y) => self.reveal.pointer(y, self.last_frame),
             Message::DismissToast => self.toast = None,
         }
         Task::none()
@@ -807,103 +861,37 @@ impl App {
             window::open_events().map(Message::WindowOpened),
             window::resize_events().map(|(id, _)| Message::WindowResized(id)),
             event::listen_with(on_event),
+            if self.settings.auto_hide {
+                event::listen_with(menu_bar::on_pointer)
+            } else {
+                Subscription::none()
+            },
         ])
     }
 
-    pub fn view(&self) -> Element<'_, Message> {
-        let shortcut = if cfg!(target_os = "macos") {
-            "⌘K"
-        } else {
-            "Ctrl+K"
-        };
-        let mixed = self.settings.home_face.is_some()
-            || self.settings.watches.iter().any(|w| w.face.is_some());
-        let global = Self::global_face(&self.settings);
-        // One face for every watch; "Mixed" while some watch has its own.
+    pub fn view<'a>(&'a self) -> Element<'a, Message> {
         let p = self.palette();
-        let faces = face_picker(
-            p,
-            (!mixed).then_some(global),
-            Message::SetGlobalFace,
-            Look::Header,
-        )
-        .placeholder("Mixed")
-        .width(190);
-        let sizes = row(WatchSize::ALL
-            .into_iter()
-            .map(|s| toggle(p, s.label(), s == self.settings.size, Message::SetSize(s))))
-        .spacing(4);
-        let themes = styled_pick_list(
-            p,
-            &ThemeKind::ALL[..],
-            Some(Self::theme_kind(&self.settings)),
-            Message::SetTheme,
-            Look::Header,
-        )
-        .width(130);
-        let mixed_cases = self.settings.home_case.is_some()
-            || self.settings.watches.iter().any(|w| w.case.is_some());
-        // No dot is ringed while some watch has its own case.
-        let cases = swatches(
-            p,
-            "Case",
-            &CaseMetal::ALL,
-            |c| (c.name(), c.metal()),
-            (!mixed_cases).then(|| Self::global_case(&self.settings)),
-            Message::SetGlobalCase,
-            Look::Header,
-        );
         let opacity = self.opacity();
-        let opacity_slider = slider(MIN_OPACITY..=1.0, opacity, Message::SetOpacity)
-            .on_release(Message::OpacityChosen)
-            .step(0.01_f32)
-            .width(90);
-        let mut header = row![
-            text("Fuseau")
-                .font(fonts::LABEL_ITALIC)
-                .size(32)
-                .color(p.label),
-            space::horizontal(),
-            text("Face for all:").size(13).color(p.muted),
-            faces,
-            text("Case for all:").size(13).color(p.muted),
-            cases,
-            text("Size:").size(13).color(p.muted),
-            sizes,
-        ]
-        .spacing(14)
-        .align_y(Center)
-        .padding([18, 36]);
-        // Offered only where the renderer can actually show the desktop.
-        if self.see_through {
-            header = header
-                .push(text("Opacity:").size(13).color(p.muted))
-                .push(opacity_slider);
-        }
-        let header = header
-            .push(text("Theme:").size(13).color(p.muted))
-            .push(themes)
-            .push(pill(
-                p,
-                "+  Add city",
-                shortcut,
-                Message::OpenSearch(SearchMode::Add),
-            ));
-
         let cards =
             std::iter::once(self.card(&self.home)).chain(self.watches.iter().map(|w| self.card(w)));
         let grid = row(cards).spacing(20).wrap();
 
-        let plate = self.plate();
-        let header = container(header)
-            .width(Fill)
-            .style(move |_| container::Style {
-                background: plate,
-                ..Default::default()
-            });
+        // A row that hides itself floats over the watches instead, so they
+        // stay put as it comes and goes.
+        let (header, top) = if self.settings.auto_hide {
+            (space().into(), 20.0)
+        } else {
+            (self.menu_row(self.plate()), 4.0)
+        };
+        let padding = iced::Padding {
+            top,
+            right: 28.0,
+            bottom: 4.0,
+            left: 28.0,
+        };
         let main = container(column![
             header,
-            scrollable(container(grid).padding([4, 28]).center_x(Fill)).height(Fill),
+            scrollable(container(grid).padding(padding).center_x(Fill)).height(Fill),
         ])
         .width(Fill)
         .height(Fill)
@@ -918,14 +906,21 @@ impl App {
             ..Default::default()
         });
 
-        let mut layers: Vec<Element<'_, Message>> = vec![main.into()];
-        if let Some(toast) = &self.toast {
-            layers.push(self.toast_view(toast));
-        }
-        if let Some(search) = &self.search {
-            layers.push(self.search_view(search));
-        }
-        stack(layers).into()
+        // Every layer keeps its place in the stack, if only as an empty one:
+        // iced tells them apart by position, and the search box would lose
+        // the keyboard if a toast below it ran out.
+        let toast = self.toast.as_ref().map(|t| self.toast_view(t));
+        let settings = self.settings_open.then(|| self.settings_view());
+        let search = self.search.as_ref().map(|s| self.search_view(s));
+        let layer = |l: Option<Element<'a, Message>>| l.unwrap_or_else(|| space().into());
+        stack![
+            main,
+            self.floating_menu(),
+            layer(settings),
+            layer(toast),
+            layer(search),
+        ]
+        .into()
     }
 
     fn card<'a>(&'a self, w: &'a Watch) -> Element<'a, Message> {
@@ -1154,6 +1149,9 @@ impl App {
     /// watch is wound and a date disc snapping over at midnight. Ordinary hands settle about 30 ms into each 125 ms
     /// beat, then the canvas can sleep.
     fn next_frame(&self) -> Instant {
+        if self.menu_sliding() {
+            return self.last_frame;
+        }
         if std::iter::once(&self.home)
             .chain(&self.watches)
             .any(|w| w.face == FaceKind::Grande)
@@ -1393,6 +1391,7 @@ fn on_event(event: Event, _status: event::Status, _window: window::Id) -> Option
     };
     match key.as_ref() {
         Key::Character("k") if modifiers.command() => Some(Message::OpenSearch(SearchMode::Add)),
+        Key::Character(",") if modifiers.command() => Some(Message::ToggleSettings),
         Key::Named(Named::Escape) => Some(Message::CloseSearch),
         Key::Named(Named::ArrowDown) => Some(Message::SearchMove(1)),
         Key::Named(Named::ArrowUp) => Some(Message::SearchMove(-1)),
@@ -1493,16 +1492,15 @@ fn toggle(p: Palette, label: &str, active: bool, on_press: Message) -> Element<'
         .into()
 }
 
-/// Where a dropdown sits: in the header, or floating over a watch.
+/// Where a control sits: in the settings panel, or floating over a watch.
 #[derive(Debug, Clone, Copy)]
 enum Look {
-    Header,
+    Panel,
     OnWatch,
 }
 
-/// A labelled on/off switch on a plate, to sit over a watch with the
-/// swatch rows.
-fn switch<'a>(p: Palette, label: &'a str, on: bool, on_press: Message) -> Element<'a, Message> {
+/// The moving part of an on/off switch.
+fn switch_track<'a>(p: Palette, on: bool) -> Element<'a, Message> {
     let knob = container(text(""))
         .width(10)
         .height(10)
@@ -1514,7 +1512,7 @@ fn switch<'a>(p: Palette, label: &'a str, on: bool, on_press: Message) -> Elemen
             },
             ..Default::default()
         });
-    let track = container(knob)
+    container(knob)
         .width(26)
         .height(14)
         .padding(2)
@@ -1533,9 +1531,15 @@ fn switch<'a>(p: Palette, label: &'a str, on: bool, on_press: Message) -> Elemen
                 color: Color { a: 0.6, ..p.accent },
             },
             ..Default::default()
-        });
+        })
+        .into()
+}
+
+/// A labelled on/off switch on a plate, to sit over a watch with the
+/// swatch rows.
+fn switch<'a>(p: Palette, label: &'a str, on: bool, on_press: Message) -> Element<'a, Message> {
     button(
-        row![text(label).size(11).color(p.muted), track]
+        row![text(label).size(11).color(p.muted), switch_track(p, on)]
             .spacing(6)
             .align_y(Center),
     )
@@ -1598,7 +1602,7 @@ fn swatches<'a, T: Copy + PartialEq>(
     look: Look,
 ) -> Element<'a, Message> {
     let size = match look {
-        Look::Header => 18.0,
+        Look::Panel => 18.0,
         Look::OnWatch => 15.0,
     };
     let dots = row(options.iter().map(|&c| {
@@ -1657,7 +1661,7 @@ fn swatches<'a, T: Copy + PartialEq>(
     .spacing(2)
     .align_y(Center);
     match look {
-        Look::Header => dots.into(),
+        Look::Panel => dots.into(),
         // Labelled, on a nearly solid plate, to stay legible over any dial.
         Look::OnWatch => container(
             row![text(label).size(11).color(p.muted), dots]
@@ -1701,7 +1705,7 @@ where
 {
     pick_list(options, selected, on_select)
         .text_size(match look {
-            Look::Header => 13,
+            Look::Panel => 13,
             Look::OnWatch => 12,
         })
         .padding([5, 12])
@@ -1715,7 +1719,7 @@ where
                     pick_list::Status::Hovered | pick_list::Status::Opened { .. }
                 );
                 match look {
-                    Look::Header => Color {
+                    Look::Panel => Color {
                         a: if hot { 0.22 } else { 0.10 },
                         ..p.accent
                     },
