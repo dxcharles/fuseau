@@ -18,7 +18,17 @@ The opening at six o’clock shows a flying tourbillon. In the enlarged view, fo
 
 ## Try it
 
-Install a current stable Rust toolchain with Cargo. Windows builds use the MSVC toolchain and Windows SDK. On macOS install the Xcode Command Line Tools. On Ubuntu install `build-essential pkg-config libxkbcommon-dev libwayland-dev libx11-dev`.
+Download a build for Windows, macOS (Apple Silicon) or Linux from the [Releases page](https://github.com/dxcharles/fuseau/releases).
+
+The builds are unsigned, so macOS may say that Fuseau is damaged or can’t be verified. If you trust the download, drag Fuseau to Applications, then run
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Fuseau.app
+```
+
+If the disk image itself won’t open, run `xattr -d com.apple.quarantine` on the downloaded `.dmg` first.
+
+To build from source instead, install a current stable Rust toolchain with Cargo. Windows builds use the MSVC toolchain and Windows SDK. On macOS install the Xcode Command Line Tools. On Ubuntu install `build-essential pkg-config libxkbcommon-dev libwayland-dev libx11-dev`.
 
 From the repository root, run
 
