@@ -2,10 +2,9 @@
 //! per pixel on the GPU and laid beneath the canvas that draws the rest.
 //!
 //! The scene is a handful of exact shapes: the dial's plane, the low wall
-//! of the opening it sits in, and the bezel above, whose profile is a
-//! watch's: a broad top that barely slopes, a polished chamfer inside it
-//! and a rounded shoulder outside. A fragment shader traces rays against
-//! them. Shadow rays to an area lamp give the wall's shadow its penumbra.
+//! of the opening and the bezel above it. The case profile shares its
+//! dimensions and finishes with the vector renderer. Rays to an area lamp
+//! give the wall's shadow its penumbra.
 //! Reflection rays, scattered by the metal's roughness, carry a studio's
 //! lamps and dark corners into the case, in the metal's own colour. Light
 //! that entered a translucent dial is gathered from around each point
@@ -19,6 +18,7 @@ use std::collections::HashMap;
 use iced::widget::shader::{self, Viewport};
 use iced::{Color, Rectangle, mouse};
 
+use super::case::{Design, MAX_BANDS};
 use super::common::{Metal, lerp};
 
 /// What a face hands the renderer: its case, and the tones of its dial
@@ -34,8 +34,10 @@ pub struct Ground {
 /// The form of the case above the dial.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Shape {
-    /// A plain round bezel.
+    /// A round bezel with a profiled rim.
     Round,
+    /// Round case, engine-turned centre and satin hour ring.
+    Engraved { radius: f32 },
     /// A brushed octagonal bezel with a polished bevel, on a round case.
     /// `opening` is the dial's, in `Geom::dial` radii.
     Octagon { opening: f32 },
@@ -60,20 +62,36 @@ pub struct Scene {
     /// Which shape (0 round, 1 octagon, 2 diver), and the dial opening's
     /// radius in case radii.
     form: [f32; 2],
+    design: Design,
     /// The diver's insert (linear RGB).
     insert: [f32; 3],
-    /// The room mirrored in the case.
-    room: Room,
+    /// The room mirrored in the case and the diffusion of its light.
+    lighting: Lighting,
+    // Outer edge of the ceramic insert in case radii, or engraved centre in dial radii.
+    detail_radius: f32,
+    crystal: bool,
 }
 
 impl Scene {
+    /// Same uniforms, second pass over the hands.
+    pub fn crystal(mut self) -> Self {
+        self.crystal = true;
+        self
+    }
+
     pub fn preview(mut self) -> Self {
         self.key = None;
         self
     }
 
     /// `id` is the watch's (None: the home watch); `subsurface` runs 0..=1.
-    pub fn new(id: Option<u64>, ground: Ground, subsurface: f32, room: Room) -> Self {
+    pub fn new(
+        id: Option<u64>,
+        ground: Ground,
+        design: Design,
+        subsurface: f32,
+        lighting: Lighting,
+    ) -> Self {
         // What a polished face of the metal reflects: brighter than its
         // body colour, which already has shading in it. It also gives a
         // blackened case the sheen of its coating.
@@ -87,17 +105,45 @@ impl Scene {
             metal: [r, g, b, roughness],
             centre: [cr, cg, cb, subsurface.clamp(0.0, 1.0)],
             edge: linear(ground.edge),
+            design,
             form: match ground.shape {
-                Shape::Round => [0.0, DIAL],
-                Shape::Octagon { opening } => [1.0, DIAL * opening],
-                Shape::Diver { opening, .. } => [2.0, DIAL * opening],
+                Shape::Round | Shape::Engraved { .. } => [0.0, design.opening],
+                Shape::Octagon { opening } => [1.0, design.opening * opening],
+                Shape::Diver { opening, .. } => [2.0, design.opening * opening],
             },
             insert: match ground.shape {
                 Shape::Diver { insert, .. } => linear(insert),
                 _ => [0.0; 3],
             },
-            room,
+            lighting,
+            detail_radius: match ground.shape {
+                Shape::Diver { .. } => design.opening,
+                Shape::Engraved { radius } => radius,
+                _ => 0.0,
+            },
+            crystal: false,
         }
+    }
+}
+
+/// One lighting setup for the shader and the moving bevels on the canvas.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct Lighting {
+    pub room: Room,
+    pub softness: f32,
+}
+
+impl Lighting {
+    pub fn glint(self, angle: f32) -> f32 {
+        let light = self.room.glint(angle);
+        // Diffuse fill brings the bright and dark sides of a bevel closer.
+        light + (0.35 - light) * (0.48 * self.softness)
+    }
+
+    fn uniforms(self) -> [f32; 4] {
+        let s = self.softness;
+        // Slider, angular variance, area lamp radius and share of fill light.
+        [s, (0.20 * s).powi(2), 0.11 + 0.28 * s, 0.30 + 0.32 * s]
     }
 }
 
@@ -125,6 +171,40 @@ impl Room {
         Room::Cyclorama,
         Room::Atrium,
     ];
+
+    /// Light on a moving bevel, measured along a circle of reflection
+    /// rays 45 degrees from the camera. Use the preblurred panorama so
+    /// specular highlights turn smoothly even on narrow cage arms.
+    fn glint(self, angle: f32) -> f32 {
+        use std::f32::consts::{FRAC_PI_2, TAU};
+        use std::sync::OnceLock;
+        if self == Self::Studio {
+            return super::common::facet_light(angle).powi(3);
+        }
+        const N: usize = 64;
+        static LIGHT: OnceLock<[[f32; N]; Room::ALL.len()]> = OnceLock::new();
+        let samples = LIGHT.get_or_init(|| {
+            Room::ALL.map(|room| {
+                let Some(map) = room.map().and_then(levels) else {
+                    return [0.0; N];
+                };
+                let (w, h, bytes) = map[2];
+                std::array::from_fn(|i| {
+                    let offset = ((h / 4 * w) as usize + i * w as usize / N) * 8;
+                    let channel = |k: usize| {
+                        half::f16::from_le_bytes([bytes[offset + k], bytes[offset + k + 1]])
+                            .to_f32()
+                    };
+                    let y = 0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4);
+                    y / (0.55 + y)
+                })
+            })
+        });
+        let row = &samples[Self::ALL.iter().position(|r| *r == self).unwrap()];
+        let x = ((angle - FRAC_PI_2) / TAU * N as f32 - 0.5).rem_euclid(N as f32);
+        let i = x as usize % N;
+        row[i] + (row[(i + 1) % N] - row[i]) * x.fract()
+    }
 
     /// Stable id stored in settings.
     pub fn id(self) -> &'static str {
@@ -243,9 +323,6 @@ fn room_texture(device: &wgpu::Device, queue: &wgpu::Queue, room: Room) -> wgpu:
     texture.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
-/// `Geom::dial` in case radii.
-const DIAL: f32 = 0.86;
-
 /// sRGB to the linear light the shader works in.
 fn linear(color: Color) -> [f32; 3] {
     let channel = |c: f32| {
@@ -279,25 +356,35 @@ impl shader::Primitive for Scene {
         viewport: &Viewport,
     ) {
         let _ = (bounds, viewport);
+        if self.crystal {
+            return;
+        }
         // Every watch mirrors the same room. When it changes, the new map
         // goes to the GPU and each watch is bound to it afresh.
-        if pipeline.room.as_ref().map(|(room, _)| *room) != Some(self.room) {
-            pipeline.room = Some((self.room, room_texture(device, queue, self.room)));
+        let room = self.lighting.room;
+        if pipeline.room.as_ref().map(|(room, _)| *room) != Some(room) {
+            pipeline.room = Some((room, room_texture(device, queue, room)));
             pipeline.watches.clear();
         }
-        let mapped = if self.room == Room::Studio { 0.0 } else { 1.0 };
+        let mode = match room {
+            Room::Studio => 0.0,
+            Room::Cyclorama => 2.0,
+            _ => 1.0,
+        };
         let encode = if pipeline.encode { 1.0 } else { 0.0 };
         let [er, eg, eb] = self.edge;
         let [ir, ig, ib] = self.insert;
-        let uniforms: [[f32; 4]; 5] = [
+        let uniforms = [
             self.metal,
             self.centre,
             [er, eg, eb, encode],
-            [self.form[0], self.form[1], mapped, 0.0],
-            [ir, ig, ib, 0.0],
+            [self.form[0], self.form[1], mode, self.detail_radius],
+            [ir, ig, ib, self.design.radius],
+            self.lighting.uniforms(),
         ];
         let bytes: Vec<u8> = uniforms
-            .iter()
+            .into_iter()
+            .chain(self.design.uniforms())
             .flatten()
             .flat_map(|f| f.to_ne_bytes())
             .collect();
@@ -342,19 +429,24 @@ impl shader::Primitive for Scene {
         };
         // iced has set the viewport to the watch's bounds: one triangle
         // covers it.
-        pass.set_pipeline(&pipeline.render);
+        pass.set_pipeline(if self.crystal {
+            &pipeline.crystal
+        } else {
+            &pipeline.render
+        });
         pass.set_bind_group(0, group, &[]);
         pass.draw(0..3, 0..1);
         true
     }
 }
 
-/// Five vec4s.
-const UNIFORM_BYTES: u64 = 80;
+/// Six common vec4s followed by the radial profile.
+const UNIFORM_BYTES: u64 = 16 * (6 + MAX_BANDS as u64);
 
 /// The shader, and each watch's uniforms.
 pub struct Pipeline {
     render: wgpu::RenderPipeline,
+    crystal: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     /// The surface stores sRGB values as they are (iced's "web colours"),
     /// so the shader must encode what it computed in linear light.
@@ -407,33 +499,36 @@ impl shader::Pipeline for Pipeline {
             bind_group_layouts: &[&layout],
             push_constant_ranges: &[],
         });
-        let render = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("fuseau traced pipeline"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &module,
-                entry_point: Some("vertex"),
-                buffers: &[],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: Some("fragment"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview: None,
-            cache: None,
-        });
+        let make_pipeline = |entry| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("fuseau traced pipeline"),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some("vertex"),
+                    buffers: &[],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some(entry),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: None,
+            })
+        };
         Self {
-            render,
+            render: make_pipeline("fragment"),
+            crystal: make_pipeline("sapphire"),
             layout,
             encode: !format.is_srgb(),
             // Round the map the long way it wraps; its poles do not.
@@ -456,6 +551,7 @@ impl shader::Pipeline for Pipeline {
 mod tests {
     use super::*;
     use crate::ui::common::{ROSE_GOLD, STEEL};
+    use crate::ui::face::FaceKind;
 
     fn ground(case: Metal) -> Ground {
         Ground {
@@ -468,18 +564,58 @@ mod tests {
 
     #[test]
     fn a_matte_case_is_rougher() {
-        let polished = Scene::new(Some(1), ground(ROSE_GOLD), 0.0, Room::Studio);
-        let matte = Scene::new(Some(1), ground(ROSE_GOLD.matted(1.0)), 0.0, Room::Studio);
+        let polished = Scene::new(
+            Some(1),
+            ground(ROSE_GOLD),
+            FaceKind::Email.design(false),
+            0.0,
+            Lighting::default(),
+        );
+        let matte = Scene::new(
+            Some(1),
+            ground(ROSE_GOLD.matted(1.0)),
+            FaceKind::Email.design(false),
+            0.0,
+            Lighting::default(),
+        );
         assert!(polished.metal[3] < 0.1);
         assert!(matte.metal[3] > 0.85);
     }
 
     #[test]
     fn each_watch_keeps_its_own_uniforms() {
-        let home = Scene::new(None, ground(STEEL), 0.5, Room::Studio);
-        let other = Scene::new(Some(3), ground(STEEL), 0.5, Room::Hall);
+        let home = Scene::new(
+            None,
+            ground(STEEL),
+            FaceKind::Email.design(false),
+            0.5,
+            Lighting::default(),
+        );
+        let other = Scene::new(
+            Some(3),
+            ground(STEEL),
+            FaceKind::Email.design(false),
+            0.5,
+            Lighting {
+                room: Room::Hall,
+                softness: 0.5,
+            },
+        );
         assert_ne!(home.key, other.key);
         assert_eq!(home.centre, [1.0, 1.0, 1.0, 0.5]);
+    }
+
+    #[test]
+    fn bevel_light_is_continuous_across_the_seam() {
+        use std::f32::consts::TAU;
+        for room in Room::ALL {
+            for i in 0..64 {
+                let angle = i as f32 * TAU / 64.0;
+                let light = room.glint(angle);
+                assert!((0.0..=1.0).contains(&light));
+                assert!((room.glint(angle - TAU) - light).abs() < 0.0001);
+            }
+        }
     }
 
     #[test]
@@ -505,5 +641,6 @@ mod tests {
         let source = include_str!("traced.wgsl");
         assert!(source.contains("fn vertex("));
         assert!(source.contains("fn fragment("));
+        assert!(source.contains("fn sapphire("));
     }
 }

@@ -266,6 +266,61 @@ fn the_gear_opens_the_settings() {
 }
 
 #[test]
+fn gear_lighting_slider_only_changes_ray_traced_light() {
+    let mut app = scene();
+    app.gpu = true;
+    app.see_through = true;
+    let _ = app.update(Message::SetWatchMatte(None, 0.8));
+    let _ = app.update(Message::SetWatchSubsurface(Some(1), 0.3));
+    let _ = app.update(Message::ToggleSettings);
+    // Text heights differ between systems, so look down the sliders'
+    // column for the row instead of trusting one pixel.
+    let slider = |app: &App| {
+        (100..200)
+            .map(|y| {
+                messages(
+                    app,
+                    iced::Point::new(1301., y as f32 * 4.),
+                    Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+                )
+            })
+            .find(|found| {
+                found
+                    .iter()
+                    .any(|m| matches!(m, Message::SetLightingSoftness(_)))
+            })
+            .unwrap_or_default()
+    };
+    assert!(slider(&app).is_empty());
+    let _ = app.update(Message::SetRayTraced(true));
+    assert_eq!(app.context(&app.home).lighting().softness, 0.5);
+    let clicked = slider(&app);
+    assert!(
+        matches!(
+            clicked.as_slice(),
+            [Message::SetLightingSoftness(_), Message::LookChosen]
+        ),
+        "{clicked:?}"
+    );
+    for message in clicked {
+        let _ = app.update(message);
+    }
+    let amount = app.settings.lighting_softness;
+    assert!((amount - 0.75).abs() < 0.02, "slider value {amount}");
+    let _ = app.update(Message::SetRoom(traced::Room::Cyclorama));
+    assert_eq!(app.context(&app.home).lighting().softness, amount);
+    assert_eq!(app.context(&app.watches[0]).lighting().softness, amount);
+    assert_eq!(app.settings.home_matte, Some(0.8));
+    assert_eq!(app.settings.watches[0].subsurface, Some(0.3));
+    let _ = app.update(Message::SetRayTraced(false));
+    assert_eq!(
+        app.context(&app.home).lighting(),
+        traced::Lighting::default()
+    );
+    assert_eq!(app.settings.lighting_softness, amount);
+}
+
+#[test]
 fn a_hiding_menu_leaves_the_watches_in_place() {
     let mut app = scene();
     app.settings.auto_hide = true;
@@ -414,15 +469,87 @@ fn look_sliders_redraw_the_dials_and_tolerate_bad_files() {
     assert_eq!(app.settings.watches[2].matte, None);
     // A hand-edited file may hold anything.
     app.settings.matte = f32::NAN;
+    app.settings.lighting_softness = f32::NAN;
     app.settings.home_subsurface = Some(7.0);
     app.rebuild();
     let ctx = app.context(&app.home);
     assert_eq!((ctx.matte, ctx.subsurface), (0.0, 1.0));
+    assert_eq!(ctx.lighting.softness, 0.0);
+}
+
+/// Monday 1 January 2029 releases both retrograde hands, the month
+/// disc and the leap-year disc together. Check the change at small size.
+#[test]
+fn grande_midnight_returns_both_hands_and_reseats_the_calendar() {
+    let mut app = scene();
+    app.home.face = FaceKind::Grande;
+    app.settings.size = WatchSize::Small;
+    app.watches.clear();
+    let mut renderer = renderer();
+    let mut frames = Vec::new();
+    let mut keys = Vec::new();
+    let size = iced::Size::new(230.0, 230.0);
+    for elapsed in [0.0, 0.115, 0.3799, 0.38] {
+        let rd = &mut app.home.reading;
+        rd.date = jiff::civil::date(2029, 1, 1);
+        rd.hour = 0;
+        rd.minute = 0;
+        rd.seconds = elapsed;
+        let key = FaceKind::Grande.dial_key(rd, app.moon_age, false);
+        if keys.last() != Some(&key) {
+            app.home.dial.clear();
+        }
+        keys.push(key);
+        let mut ui = UserInterface::build(
+            app.face_view(&app.home, 230.0, false, None),
+            size,
+            Default::default(),
+            &mut renderer,
+        );
+        ui.draw(
+            &mut renderer,
+            &app.theme(),
+            &Default::default(),
+            mouse::Cursor::Unavailable,
+        );
+        frames.push(renderer.screenshot(iced::Size::new(230, 230), 1.0, app.palette().background));
+    }
+    assert_eq!(keys[0], keys[1]);
+    assert_eq!(keys[1], keys[2]);
+    assert_ne!(keys[2], keys[3]);
+    // Each hand and each aperture must move during the stroke. When
+    // the dial goes back into the cache, neither hand should jump.
+    for x in [75, 155] {
+        let diff = |a: usize, b: usize, top: usize, height: usize| {
+            (top..top + height)
+                .map(|y| {
+                    let left = (y * 230 + x - 9) * 4;
+                    frames[a][left..left + 72]
+                        .iter()
+                        .zip(&frames[b][left..left + 72])
+                        .map(|(a, b)| a.abs_diff(*b) as usize)
+                        .sum::<usize>()
+                })
+                .sum::<usize>()
+        };
+        assert!(diff(0, 1, 105, 19) > 300);
+        assert!(diff(0, 1, 126, 7) > 300);
+        assert!(diff(2, 3, 105, 19) < 150);
+    }
 }
 
 /// Renders with the GPU renderer, which the ray-traced watches need; None
 /// where there is none.
 fn render_on_gpu(app: &App, width: u32, height: u32) -> Option<tiny_skia::Pixmap> {
+    render_gpu_view(app, app.view(), width, height)
+}
+
+fn render_gpu_view<'a>(
+    app: &'a App,
+    view: Element<'a, Message>,
+    width: u32,
+    height: u32,
+) -> Option<tiny_skia::Pixmap> {
     let mut renderer = iced::futures::executor::block_on(iced::Renderer::new(
         iced::Font::DEFAULT,
         iced::Pixels(16.0),
@@ -435,7 +562,7 @@ fn render_on_gpu(app: &App, width: u32, height: u32) -> Option<tiny_skia::Pixmap
         }
     }
     let mut ui = UserInterface::build(
-        app.view(),
+        view,
         iced::Size::new(width as f32, height as f32),
         Default::default(),
         &mut renderer,
@@ -454,7 +581,309 @@ fn render_on_gpu(app: &App, width: u32, height: u32) -> Option<tiny_skia::Pixmap
     tiny_skia::Pixmap::from_vec(pixels, tiny_skia::IntSize::from_wh(width, height).unwrap())
 }
 
-/// Ray tracing replaces the case and the dial's ground, and only those.
+fn astronomical_scene() -> App {
+    let mut settings = scene().settings;
+    settings.home_face = Some(FaceKind::Astronomique.id().into());
+    settings
+        .watches
+        .retain(|w| matches!(w.city.name.as_str(), "Chennai" | "Sydney"));
+    for w in &mut settings.watches {
+        w.face = settings.home_face.clone();
+    }
+    settings.watches[0].case = Some("platinum".into());
+    settings.watches[1].case = Some("rose-gold".into());
+    App::from_settings(
+        SmoothClock::new(),
+        "2026-12-20T18:08:36Z".parse().unwrap(),
+        TimeZone::get("America/Los_Angeles").unwrap(),
+        settings,
+        false,
+    )
+}
+
+#[test]
+#[ignore = "needs a GPU"]
+fn traced_astronomique() {
+    let mut app = astronomical_scene();
+    app.gpu = true;
+    app.settings.ray_traced = true;
+    let view = row![
+        app.watch_view(&app.home, 500.0, false),
+        app.watch_view(&app.watches[0], 500.0, false),
+        app.watch_view(&app.watches[1], 500.0, false)
+    ];
+    let Some(image) = render_gpu_view(&app, view.into(), 1500, 590) else {
+        return;
+    };
+    if std::env::var_os("FUSEAU_UPDATE_SNAPSHOTS").as_deref() == Some(std::ffi::OsStr::new("1")) {
+        image
+            .save_png(Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/astronomique.png"))
+            .unwrap();
+    }
+    // 06:00 is before sunrise in Seattle but after it in Sydney.
+    let morning = |x| image.pixel(x, 250).unwrap();
+    assert!(morning(87).blue() > morning(87).red());
+    assert!(morning(1087).red() > morning(1087).blue());
+}
+
+#[test]
+fn astronomique_follows_city_and_zone_selection() {
+    let mut app = astronomical_scene();
+    let seattle = app.home.solar_day().unwrap().minutes;
+    let chennai = app.watches[0].solar_day().unwrap().minutes;
+    let sydney = app.watches[1].solar_day().unwrap().minutes;
+    assert!(seattle < chennai && chennai < sydney);
+    assert!(app.watches[1].southern);
+    assert_eq!(app.watches[1].reading.date.day(), 21);
+    assert_eq!(
+        FaceKind::from_id("astronomique"),
+        Some(FaceKind::Astronomique)
+    );
+    app.settings.size = WatchSize::Small;
+    let _ = render(&app, 1000, 480);
+    let _ = app.update(Message::ResetHome);
+    assert!(app.home.solar_day().is_none());
+    let _ = app.update(Message::Edit(0));
+    let _ = render(&app, 360, 490);
+    app.settings.home = Some(crate::settings::find_city("Chennai", "Asia/Kolkata"));
+    app.rebuild();
+    assert_eq!(app.home.solar_day().unwrap().minutes, chennai);
+    let _ = app.update(Message::SetWatchFace(None, FaceKind::Email));
+    assert!(app.home.solar_day().is_none());
+    let _ = app.update(Message::SetWatchFace(None, FaceKind::Astronomique));
+    assert_eq!(app.home.solar_day().unwrap().minutes, chennai);
+}
+
+/// The room reaches the dial through the crystal, even where the
+/// underlying dial is opaque canvas geometry.
+#[test]
+#[ignore = "needs a GPU"]
+fn traced_grande_finishes() {
+    let mut app = scene();
+    app.gpu = true;
+    app.settings.ray_traced = true;
+    app.moon_age = 14.25;
+    app.home.face = FaceKind::Grande;
+    app.home.lettering = Finish::Custom([0x34, 0x0c, 0x1e]);
+    let second = &mut app.watches[0];
+    second.face = FaceKind::Grande;
+    second.case = CaseMetal::MidnightBlue;
+    second.dial_color = DialColor::Custom([0x12, 0x25, 0x41]);
+    second.hands = Finish::Gold;
+    second.lettering = Finish::Gold;
+    second.reading.hour = 10;
+    second.reading.minute = 9;
+    second.reading.seconds = 12.0;
+    let render_pair = |app: &App| {
+        let view = row![
+            app.face_view(&app.home, 640.0, false, None),
+            app.face_view(&app.watches[0], 640.0, false, None)
+        ];
+        render_gpu_view(app, view.into(), 1280, 640)
+    };
+    let Some(studio) = render_pair(&app) else {
+        return;
+    };
+    app.settings.room = traced::Room::Octabox.id().into();
+    let mapped = render_pair(&app).unwrap();
+    if std::env::var_os("FUSEAU_UPDATE_SNAPSHOTS").as_deref() == Some(std::ffi::OsStr::new("1")) {
+        studio
+            .save_png(Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/grande.png"))
+            .unwrap();
+    }
+    // Look inside a calendar, away from the case and moving hands.
+    let differs = |x: u32, y: u32| {
+        (x..x + 40).any(|xx| (y..y + 28).any(|yy| studio.pixel(xx, yy) != mapped.pixel(xx, yy)))
+    };
+    assert!(differs(181, 280) || differs(396, 280));
+    assert!(differs(825, 280) || differs(1036, 280));
+}
+
+/// Compare the same polished bezel at three diffusion levels. Each view
+/// needs its own watch ID so the renderer keeps its uniforms separate.
+#[test]
+#[ignore = "needs a GPU"]
+fn traced_lighting_softens_reflections() {
+    let mut views = [0.0, 0.5, 1.0].map(|softness| {
+        let mut app = scene();
+        app.gpu = true;
+        app.settings.ray_traced = true;
+        let _ = app.update(Message::SetLightingSoftness(softness));
+        app
+    });
+    for (id, app) in views.iter_mut().enumerate() {
+        app.home.id = Some(id as u64);
+    }
+    for room in traced::Room::ALL {
+        for app in &mut views {
+            let _ = app.update(Message::SetRoom(room));
+        }
+        let row = iced::widget::row(
+            views
+                .iter()
+                .map(|app| app.face_view(&app.home, 360., false, None)),
+        );
+        let Some(image) = render_gpu_view(&views[0], row.into(), 1080, 360) else {
+            return;
+        };
+        if room == traced::Room::Cyclorama
+            && std::env::var_os("FUSEAU_UPDATE_SNAPSHOTS").as_deref()
+                == Some(std::ffi::OsStr::new("1"))
+        {
+            image
+                .save_png(Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/soften-lighting.png"))
+                .unwrap();
+        }
+        // Average the range of light across the two polished steps.
+        let contrast = |x: f32| {
+            let mut total = 0u32;
+            for i in 0..360 {
+                let (sin, cos) = (i as f32).to_radians().sin_cos();
+                let mut lo = 255u8;
+                let mut hi = 0u8;
+                for r in 147..165 {
+                    let p = image
+                        .pixel((x + r as f32 * sin) as u32, (180. + r as f32 * cos) as u32)
+                        .unwrap()
+                        .green();
+                    lo = lo.min(p);
+                    hi = hi.max(p);
+                }
+                total += u32::from(hi - lo);
+            }
+            total / 360
+        };
+        let [start, middle, end] = [180., 540., 900.].map(contrast);
+        assert!(
+            start > middle && middle > end && end > 10,
+            "{room}: {start} {middle} {end}"
+        );
+    }
+}
+
+/// Cyclorama has a bright strip light that can turn a cut edge into a
+/// row of white flashes and wash out the diver's markings.
+#[test]
+#[ignore = "needs a GPU"]
+fn traced_cyclorama_bezels() {
+    let mut app = scene();
+    app.gpu = true;
+    app.settings.ray_traced = true;
+    app.settings.room = traced::Room::Cyclorama.id().into();
+    app.home.face = FaceKind::Plongeur;
+    app.home.reading.hour = 6;
+    app.home.reading.minute = 37;
+    app.home.reading.seconds = 16.;
+    let second = &mut app.watches[0];
+    second.face = FaceKind::Guilloche;
+    second.case = CaseMetal::Platinum;
+    second.date = true;
+    second.reading.hour = 11;
+    second.reading.minute = 38;
+    second.reading.seconds = 24.;
+    let view = row![
+        app.face_view(&app.home, 440., false, None),
+        app.face_view(&app.watches[0], 440., false, None)
+    ];
+    let Some(image) = render_gpu_view(&app, view.into(), 880, 440) else {
+        return;
+    };
+    let sample = |x: f32, angle: f32, r: f32| {
+        let (sin, cos) = angle.to_radians().sin_cos();
+        image
+            .pixel((x + r * sin) as u32, (220. - r * cos) as u32)
+            .unwrap()
+            .green()
+    };
+    // Sample the bare ceramic between the 45- and 50-minute graduations.
+    // The brightest part must stay well below the grey of the numerals.
+    for radius in 154..180 {
+        assert!(sample(220., -75., radius as f32) < 125);
+    }
+    // Sweep the two grip bands, avoiding their polished borders.
+    for x in [220., 660.] {
+        let peak = (0..720)
+            .map(|i| sample(x, i as f32 * 0.5, 202.))
+            .max()
+            .unwrap();
+        assert!(peak < 225, "blown-out edge at {x}: {peak}");
+    }
+    if std::env::var_os("FUSEAU_UPDATE_SNAPSHOTS").as_deref() == Some(std::ffi::OsStr::new("1")) {
+        image
+            .save_png(Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/cyclorama.png"))
+            .unwrap();
+    }
+}
+
+/// Render the same four types of crown as the software path, with the
+/// same canvas dimensions for their dials, shader and floating date discs.
+#[test]
+#[ignore = "needs a GPU"]
+fn traced_winding_crowns() {
+    let mut app = scene();
+    app.gpu = true;
+    app.settings.ray_traced = true;
+    let _ = app.update(Message::SetWindingCrowns(true));
+    for w in std::iter::once(&mut app.home).chain(&mut app.watches) {
+        w.reading.hour = 10;
+        w.reading.minute = 9;
+    }
+    let view = row![
+        app.face_view(&app.home, 460., false, None),
+        app.face_view(&app.watches[7], 460., false, None),
+        app.face_view(&app.watches[8], 460., false, None),
+        app.face_view(&app.watches[5], 460., false, None)
+    ];
+    let Some(image) = render_gpu_view(&app, view.into(), 1840, 460) else {
+        return;
+    };
+    if std::env::var_os("FUSEAU_UPDATE_SNAPSHOTS").as_deref() == Some(std::ffi::OsStr::new("1")) {
+        image
+            .save_png(Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/crowns.png"))
+            .unwrap();
+    }
+    for x in [0, 460, 920, 1380] {
+        // A highlight outside the case, with room before the tile boundary.
+        assert!((216..244).any(|y| image.pixel(x + 450, y).unwrap().red() > 100));
+        assert_eq!(image.pixel(x + 459, 230), image.pixel(x, 0));
+    }
+}
+
+#[test]
+fn crown_toggle_redraws_both_cases_and_keeps_octogone_aligned() {
+    let mut app = scene();
+    app.settings.watches.truncate(1);
+    app.settings.watches[0].face = Some(FaceKind::Octogone.id().into());
+    app.rebuild();
+    let before = render(&app, 740, 480);
+    let _ = app.update(Message::SetWindingCrowns(true));
+    let after = render(&app, 740, 480);
+    assert!(app.settings.winding_crowns);
+    let mut changed = [false; 2];
+    for (old, new) in before
+        .data()
+        .as_chunks::<{ 740 * 4 }>()
+        .0
+        .iter()
+        .zip(after.data().as_chunks::<{ 740 * 4 }>().0)
+    {
+        // The round case scales down. Octogone keeps its dial, date and
+        // bezel in the same place and only grows at the right-hand flat.
+        changed[0] |= old[..370 * 4] != new[..370 * 4];
+        assert_eq!(old[370 * 4..670 * 4], new[370 * 4..670 * 4]);
+        changed[1] |= old[670 * 4..] != new[670 * 4..];
+    }
+    assert_eq!(changed, [true, true]);
+    let _ = app.update(Message::ResetSettings);
+    assert!(!app.settings.winding_crowns);
+    let _ = app.update(Message::Undo);
+    assert!(app.settings.winding_crowns);
+    let _ = app.update(Message::SetWindingCrowns(false));
+    let _ = app.update(Message::DismissToast);
+    assert!(render(&app, 740, 480).data() == before.data());
+}
+
+/// The watch keeps its identity under the two lighting paths.
 #[test]
 #[ignore = "needs a GPU"]
 fn ray_traced_watches_render_on_a_gpu() {
@@ -516,6 +945,7 @@ fn a_reset_can_be_undone() {
     let mut app = scene();
     let _ = app.update(Message::SetTheme(ThemeKind::Ivory));
     let _ = app.update(Message::SetMatte(0.9));
+    let _ = app.update(Message::SetLightingSoftness(0.35));
     let _ = app.update(Message::SetWatchCase(app.watches[0].id, CaseMetal::Gold));
     let before = app.settings.clone();
     let _ = app.update(Message::ResetSettings);

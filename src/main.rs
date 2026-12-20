@@ -6,6 +6,7 @@ mod complications;
 mod geo;
 mod movement;
 mod settings;
+mod solar;
 mod time;
 mod transparency;
 mod ui;

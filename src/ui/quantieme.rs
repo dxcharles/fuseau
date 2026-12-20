@@ -42,11 +42,14 @@ fn reserve_angle(fraction: f32) -> f32 {
 
 pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     let case = ctx.case_metal(ROSE_GOLD);
-    let g = Geom::new(frame.size()).tinted(ctx.dial_tint(SILVER_CENTER));
+    let g = ctx
+        .design
+        .geom(frame.size())
+        .tinted(ctx.dial_tint(SILVER_CENTER));
     let r = g.dial;
 
     if !ctx.traced {
-        draw_case(frame, &g, case);
+        ctx.design.draw_case(frame, &g, case);
         radial_disc(
             frame,
             g.c,
@@ -173,7 +176,7 @@ fn draw_outsize_date(frame: &mut Frame, g: &Geom, case: Metal) {
 /// instant at midnight, and only when its own figure changes: from the
 /// 31st to the 1st the units ring stays where it is.
 pub fn date_discs(size: Size, ctx: &Context) -> Vec<DateDisc> {
-    let g = Geom::new(size);
+    let g = ctx.design.geom(size);
     let r = g.dial;
     let rd = ctx.reading;
     let cell = Size::new(r * 0.165, r * 0.215);
@@ -278,7 +281,7 @@ fn draw_reserve_scale(frame: &mut Frame, g: &Geom, print: Color) {
 
 pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let hands = ctx.hand_metal(ctx.furniture_metal(ROSE_GOLD));
-    let g = Geom::new(frame.size());
+    let g = ctx.design.geom(frame.size());
     let r = g.dial;
     let a = &ctx.angles;
     let rd = ctx.reading;
@@ -359,7 +362,9 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         |f, c, lit| minute.draw(f, c, lit),
     );
     draw_metal_cap(frame, tc, t * 0.05, hands);
-    draw_glare(frame, &g);
+    if !ctx.traced {
+        draw_sapphire(frame, &g);
+    }
 }
 
 /// The case and the dial's ground, for the ray-traced renderer.

@@ -9,7 +9,10 @@ impl Watch {
             || (self.dial_color == DialColor::Original
                 && matches!(
                     self.face,
-                    FaceKind::Aviateur | FaceKind::Plongeur | FaceKind::Octogone
+                    FaceKind::Aviateur
+                        | FaceKind::Plongeur
+                        | FaceKind::Octogone
+                        | FaceKind::Astronomique
                 ));
         dark && (self.dark_hands() || self.lettering.dark())
     }
@@ -188,6 +191,46 @@ impl App {
                 Message::SetWatchSubsurface(id, v)
             }));
         let mut content = pickers;
+        if w.face == FaceKind::Astronomique {
+            let info = if let Some(day) = w.solar_day() {
+                let sun = if day.sunrise.is_none() && day.sunset.is_none() {
+                    if day.spans.is_empty() {
+                        "Polar night".to_owned()
+                    } else {
+                        "Midnight sun".to_owned()
+                    }
+                } else {
+                    format!(
+                        "Sunrise {}    Sunset {}",
+                        Daylight::clock(day.sunrise),
+                        Daylight::clock(day.sunset)
+                    )
+                };
+                format!(
+                    "{sun}\nDaylight {}h {:02}m    Moon {:.0}% lit",
+                    day.minutes / 60,
+                    day.minutes % 60,
+                    100.0 * complications::moon_illumination(self.moon_age)
+                )
+            } else {
+                "Choose a city to show local sunrise and sunset.".into()
+            };
+            let seconds = (crate::solar::equation_minutes(self.now) * 60.0).round() as i32;
+            let sign = if seconds < 0 {
+                "−"
+            } else if seconds > 0 {
+                "+"
+            } else {
+                ""
+            };
+            let offset = seconds.abs();
+            let details = format!(
+                "{info}\nEquation of time  {sign}{}m {:02}s",
+                offset / 60,
+                offset % 60
+            );
+            content = content.push(text(details).size(14).color(p.label));
+        }
         if w.low_contrast() {
             content = content.push(
                 row![

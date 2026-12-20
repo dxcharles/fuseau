@@ -1,5 +1,7 @@
+mod astronomique;
 mod aviateur;
 mod bauhaus;
+mod case;
 mod common;
 mod email;
 pub mod face;

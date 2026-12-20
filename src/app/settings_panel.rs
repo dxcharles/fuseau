@@ -135,6 +135,11 @@ impl App {
                 .padding([4, 0])
                 .style(|_, _| button::Style::default())
         };
+        content = content.push(setting(
+            p,
+            "Winding crowns",
+            switch(self.settings.winding_crowns, Message::SetWindingCrowns),
+        ));
         // Offered only where there is a GPU to trace with.
         if self.gpu {
             content = content.push(setting(
@@ -154,6 +159,16 @@ impl App {
                         Look::Panel,
                     )
                     .width(190),
+                ));
+                let softness = level(self.settings.lighting_softness);
+                content = content.push(level_setting(
+                    p,
+                    "Soften lighting",
+                    softness,
+                    false,
+                    slider(0.0..=1.0, softness, Message::SetLightingSoftness)
+                        .on_release(Message::LookChosen)
+                        .step(0.01_f32),
                 ));
             }
         }

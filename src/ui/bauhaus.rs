@@ -24,11 +24,14 @@ const SECONDS_R: f32 = 0.19;
 pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     let print = ctx.print(PRINT);
     let case = ctx.case_metal(STEEL);
-    let g = Geom::new(frame.size()).tinted(ctx.dial_tint(DIAL_CENTER));
+    let g = ctx
+        .design
+        .geom(frame.size())
+        .tinted(ctx.dial_tint(DIAL_CENTER));
     let r = g.dial;
 
     if !ctx.traced {
-        draw_case(frame, &g, case);
+        ctx.design.draw_case(frame, &g, case);
         radial_disc(frame, g.c, r, g.tint.of(DIAL_EDGE), g.tint.of(DIAL_CENTER));
     }
     sunburst(frame, g.c, r, &g.tint);
@@ -148,7 +151,7 @@ fn baton(
 
 pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let (blued, glint) = (ctx.hand_color(BLUED), ctx.hand_glint());
-    let g = Geom::new(frame.size());
+    let g = ctx.design.geom(frame.size());
     let r = g.dial;
     let a = &ctx.angles;
 
@@ -189,7 +192,9 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         |f, c, lit| baton(f, r * 0.84, r * 0.12, r * 0.022, c, lit.then_some(glint)),
     );
     ctx.hand_cap(frame, g.c, r * 0.032);
-    draw_glare(frame, &g);
+    if !ctx.traced {
+        draw_sapphire(frame, &g);
+    }
 }
 
 /// The case and the dial's ground, for the ray-traced renderer.

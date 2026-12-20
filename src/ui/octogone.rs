@@ -36,7 +36,10 @@ fn octagon(center: Point, radius: f32) -> Path {
 pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     let print = ctx.print(PRINT);
     let case = ctx.case_metal(STEEL);
-    let g = Geom::new(frame.size()).tinted(ctx.dial_tint(BLUE_CENTER));
+    let g = ctx
+        .design
+        .geom(frame.size())
+        .tinted(ctx.dial_tint(BLUE_CENTER));
     let r = g.dial * OPENING;
 
     if !ctx.traced {
@@ -141,7 +144,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
 
 /// The date disc behind the window at 3.
 pub fn date_discs(size: Size, ctx: &Context) -> Vec<DateDisc> {
-    let g = Geom::new(size);
+    let g = ctx.design.geom(size);
     let r = g.dial * OPENING;
     let rd = ctx.reading;
     vec![DateDisc {
@@ -162,6 +165,90 @@ pub fn date_discs(size: Size, ctx: &Context) -> Vec<DateDisc> {
 /// The case, in `Geom::case` radii to its corners: an octagon a little
 /// wider than the bezel, so that its facets show all round it.
 const BODY: f32 = 1.045;
+
+/// The hexagonal crown in profile. Its collar seats on the three o'clock
+/// flat of the case, just outside the polished bezel.
+pub(super) fn draw_crown(frame: &mut Frame, g: &Geom, metal: Metal) {
+    let r = g.case;
+    let seat = g.c.x + r * BODY * FRAC_PI_8.cos();
+    let at = |x: f32, y: f32| Point::new(seat + r * x, g.c.y + r * y);
+    let shadow = lerp(metal.dark, Color::BLACK, 0.52);
+    let shine = metal.glint(0.46 * metal.polish);
+
+    // A narrow gasket separates the cylindrical collar from the flats.
+    frame.fill_rectangle(at(-0.004, -0.084), Size::new(r * 0.026, r * 0.168), shadow);
+    frame.fill_rectangle(
+        at(-0.003, -0.080),
+        Size::new(r * 0.016, r * 0.160),
+        gradient::Linear::new(at(0., -0.080), at(0., 0.080))
+            .add_stop(0., metal.dark)
+            .add_stop(0.24, shine)
+            .add_stop(0.50, metal.mid)
+            .add_stop(0.85, shadow)
+            .add_stop(1., metal.mid),
+    );
+
+    // Three visible faces of a hexagon, with a narrow polished break
+    // between them. The end bevel follows the same flats at a smaller radius.
+    let section = |left: f32, right: f32, h: f32| {
+        Path::new(|b| {
+            b.move_to(at(left, -h * 0.88));
+            b.line_to(at(left + 0.010, -h));
+            b.line_to(at(right - 0.012, -h));
+            b.line_to(at(right, -h * 0.86));
+            b.line_to(at(right, h * 0.86));
+            b.line_to(at(right - 0.012, h));
+            b.line_to(at(left + 0.010, h));
+            b.line_to(at(left, h * 0.88));
+            b.close();
+        })
+    };
+    let h = 0.125;
+    let outline = section(0.018, 0.096, h);
+    let across = gradient::Linear::new(at(0., -h), at(0., h));
+    frame.fill(
+        &outline,
+        across
+            .add_stop(0., shine)
+            .add_stop(0.24, metal.mid)
+            .add_stop(0.28, shadow)
+            .add_stop(0.68, metal.mid)
+            .add_stop(0.73, shine)
+            .add_stop(0.8, metal.bezel)
+            .add_stop(1., shadow),
+    );
+    frame.fill(
+        &section(0.023, 0.085, h * 0.965),
+        across
+            .add_stop(0., metal.mid)
+            .add_stop(0.22, metal.light)
+            .add_stop(0.25, shine)
+            .add_stop(0.28, lerp(metal.light, metal.mid, 0.6))
+            .add_stop(0.71, lerp(metal.mid, metal.bezel, 0.58))
+            .add_stop(0.75, metal.light)
+            .add_stop(0.78, lerp(shadow, metal.dark, 0.58))
+            .add_stop(1., lerp(metal.dark, metal.mid, 0.28)),
+    );
+    // Follow the brushing on the bezel. Let the satin gradient stand
+    // alone when the tool marks would fall less than two pixels apart.
+    if r * 0.011 >= 2. {
+        for i in 0..5 {
+            let x = 0.031 + i as f32 * 0.011;
+            frame.stroke(
+                &Path::line(at(x, -0.053), at(x, 0.052)),
+                Stroke::default()
+                    .with_color(rgba(shadow, 0.12))
+                    .with_width(r * 0.003),
+            );
+        }
+    }
+    frame.stroke(
+        &outline,
+        Stroke::default()
+            .with_color(rgba(shadow, 0.8))
+            .with_width(r * 0.004),
+    );
+}
 
 /// The case under the bezel: eight brushed facets with a polished chamfer
 /// along their outer edge, and the shadow the watch casts.
@@ -370,7 +457,7 @@ fn baton(frame: &mut Frame, length: f32, tail: f32, width: f32, color: Color, lu
 }
 
 pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
-    let g = Geom::new(frame.size());
+    let g = ctx.design.geom(frame.size());
     let r = g.dial * OPENING;
     let a = &ctx.angles;
     let metal = ctx.hand_color(WHITE_GOLD.mid);
@@ -407,7 +494,9 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         |f, c, _| draw_seconds_hand(f, r, c),
     );
     draw_metal_cap(frame, g.c, r * 0.036, ctx.hand_metal(WHITE_GOLD));
-    draw_glare(frame, &Geom { dial: r, ..g });
+    if !ctx.traced {
+        draw_sapphire(frame, &Geom { dial: r, ..g });
+    }
 }
 
 /// The case, the octagonal bezel and the dial's ground, for the

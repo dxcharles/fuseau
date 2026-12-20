@@ -513,113 +513,6 @@ pub fn subsurface(frame: &mut Frame, c: Point, r: f32, base: Color, level: f32) 
     }
 }
 
-// ------------------------------------------------------------------- case
-
-/// Drop shadow and a plain polished case up to the dial opening: one band
-/// lit from the top left, with a thin chamfer where it meets the dial.
-pub fn draw_case(frame: &mut Frame, g: &Geom, metal: Metal) {
-    for i in 0..10 {
-        let t = i as f32 / 10.0;
-        frame.fill(
-            &Path::circle(
-                Point::new(g.c.x + g.case * 0.012, g.c.y + g.case * 0.030),
-                g.case * (1.0 + 0.04 * t),
-            ),
-            rgba(Color::BLACK, 0.06 * (1.0 - t)),
-        );
-    }
-
-    frame.fill(
-        &Path::circle(g.c, g.case),
-        metal_bands(g.c, g.case, metal, false),
-    );
-    // A fine edge so the silhouette stays crisp on light and dark windows.
-    frame.stroke(
-        &Path::circle(g.c, g.case - g.case * 0.003),
-        Stroke::default()
-            .with_color(rgba(metal.dark, 0.55))
-            .with_width(g.case * 0.006),
-    );
-    feather(frame, &Path::circle(g.c, g.case), metal.dark);
-    // The lamp in the bezel: a highlight where it faces the light, and a
-    // fainter glow of reflected light opposite it. Each is a whole ring
-    // painted along the light, so it has no joins; rings of several widths
-    // fade it towards the bezel's edges. Polished, it is tight and bright;
-    // blasted, the same light spreads wide and thin.
-    let crown = (g.case + g.dial * 1.035) / 2.0;
-    let band = g.case - g.dial * 1.035;
-    let polish = metal.polish.clamp(0.0, 1.0);
-    let sheen = |color: Color, near: f32, spread: f32, far: f32| {
-        // Brightness `turn` radians round the bezel from the light, as a
-        // stop along the light's axis.
-        let stop = |turn: f32, from_far: bool, peak: f32| {
-            let along = (1.0 - turn.cos()) / 2.0;
-            let fall = (1.0 - turn / if from_far { 0.8 } else { spread }).powi(2);
-            (
-                if from_far { 1.0 - along } else { along },
-                rgba(color, peak * fall),
-            )
-        };
-        across_light(
-            g.c,
-            crown,
-            &[
-                stop(0.0, false, near),
-                stop(spread * 0.25, false, near),
-                stop(spread * 0.5, false, near),
-                stop(spread * 0.75, false, near),
-                stop(spread, false, near),
-                stop(0.8, true, far),
-                stop(0.4, true, far),
-                stop(0.0, true, far),
-            ],
-        )
-    };
-    let strength = 0.30 + 0.70 * polish;
-    let spread = 1.15 + 0.45 * (1.0 - polish);
-    for (width, share) in [(0.66, 0.26), (0.42, 0.34), (0.22, 0.40)] {
-        let paint = sheen(
-            metal.glint(0.35),
-            0.66 * share * strength,
-            spread,
-            0.20 * share * strength,
-        );
-        ring(frame, g.c, crown, band * width, paint);
-    }
-    // A mirror finish also shows the lamp itself: a thin, hard glint.
-    let glint = polish * polish;
-    if glint > 0.0 {
-        ring(
-            frame,
-            g.c,
-            crown,
-            band * 0.07,
-            sheen(metal.glint(0.7), 0.80 * glint, 0.6, 0.0),
-        );
-    }
-    // Chamfer: a narrow band lit the other way, as if it slopes inwards.
-    frame.fill(
-        &Path::circle(g.c, g.dial * 1.035),
-        metal_bands(g.c, g.dial * 1.035, metal, true),
-    );
-    feather(
-        frame,
-        &Path::circle(g.c, g.dial * 1.035),
-        rgba(metal.dark, 0.5),
-    );
-    frame.stroke(
-        &Path::circle(g.c, g.dial * 1.003),
-        Stroke::default()
-            .with_color(rgba(metal.dark, 0.8))
-            .with_width((g.dial * 0.007).max(1.2)),
-    );
-    feather(
-        frame,
-        &Path::circle(g.c, g.dial * 1.003),
-        rgba(metal.dark, 0.7),
-    );
-}
-
 // ---------------------------------------------------------------- markers
 
 /// A four-pointed star, a classic minute marker.
@@ -684,7 +577,7 @@ pub struct Pomme {
 
 impl Pomme {
     /// `glint`: the polished flank catching the light; None for shadows.
-    pub fn draw(&self, frame: &mut Frame, color: Color, glint: Option<Color>) {
+    pub fn draw(&self, frame: &mut Frame, color: Color, glint: Option<(Color, f32)>) {
         let ring_lo = self.ring_at - self.ring_radius + self.ring_width * 0.3;
         let ring_hi = self.ring_at + self.ring_radius - self.ring_width * 0.3;
         let shaft = Path::new(|b| {
@@ -713,15 +606,24 @@ impl Pomme {
         );
         frame.fill(&Path::circle(Point::ORIGIN, self.base_width * 1.1), color);
 
-        if let Some(glint) = glint {
+        if let Some((glint, light)) = glint {
+            // A narrow polished flank and the bevel around the open eye.
+            let edge = self.ring_radius - 0.25 * self.ring_width;
+            frame.stroke(
+                &Path::circle(Point::new(0.0, -self.ring_at), edge),
+                Stroke::default()
+                    .with_color(rgba(glint, 0.25 + 0.55 * light))
+                    .with_width(self.ring_width * 0.35),
+            );
+
             frame.stroke(
                 &Path::line(
                     Point::new(-self.base_width * 0.12, 0.0),
                     Point::new(-self.tip_width * 0.12, -ring_lo),
                 ),
                 Stroke::default()
-                    .with_color(rgba(glint, 0.7))
-                    .with_width(self.tip_width * 0.35)
+                    .with_color(rgba(glint, 0.35 + 0.65 * light))
+                    .with_width(self.tip_width * 0.53)
                     .with_line_cap(LineCap::Round),
             );
         }
@@ -847,17 +749,44 @@ pub fn draw_cap(frame: &mut Frame, at: Point, radius: f32) {
     );
 }
 
-/// Crystal: a faint reflection band across the dial.
-pub fn draw_glare(frame: &mut Frame, g: &Geom) {
+/// Studio approximation of the coated dome for the canvas renderer.
+/// A curved softbox reflection fades well before the centre of the dial.
+pub fn draw_sapphire(frame: &mut Frame, g: &Geom) {
     let r = g.dial;
-    let glare: Fill = gradient::Linear::new(
-        Point::new(g.c.x - r, g.c.y - r),
-        Point::new(g.c.x + r * 0.2, g.c.y + r * 0.2),
+    let cool = rgb(0xCA, 0xDA, 0xFF);
+    let violet = rgb(0x91, 0x9C, 0xFC);
+    let glare: Fill = across_light(
+        g.c,
+        r,
+        &[
+            (0.0, rgba(cool, 0.105)),
+            (0.09, rgba(cool, 0.045)),
+            (0.26, rgba(cool, 0.022)),
+            (0.30, rgba(cool, 0.0)),
+            (0.83, rgba(cool, 0.0)),
+            (1.0, rgba(violet, 0.04)),
+        ],
     )
-    .add_stop(0.0, rgba(Color::WHITE, 0.10))
-    .add_stop(0.45, rgba(Color::WHITE, 0.0))
     .into();
     frame.fill(&Path::circle(g.c, r), glare);
+    for (width, alpha) in [(0.048, 0.032), (0.022, 0.062), (0.008, 0.16)] {
+        ring(
+            frame,
+            g.c,
+            r * (1.0 - width / 2.0),
+            r * width,
+            across_light(
+                g.c,
+                r,
+                &[
+                    (0.0, rgba(Color::WHITE, alpha)),
+                    (0.36, rgba(violet, alpha * 0.6)),
+                    (0.68, rgba(violet, alpha * 0.12)),
+                    (1.0, rgba(cool, alpha * 0.9)),
+                ],
+            ),
+        );
+    }
 }
 
 // ------------------------------------------------------------------- gold
@@ -1141,14 +1070,34 @@ pub fn metal_hand(
 /// Recessed subdial with circular "azurage" graining.
 pub fn sunk_subdial(frame: &mut Frame, c: Point, s: f32, r: f32, base: Color, rim: Color) {
     frame.fill(&Path::circle(c, s), base);
-    let rings = (s / (r * 0.008)) as usize;
-    for k in 1..rings {
-        frame.stroke(
-            &Path::circle(c, s * k as f32 / rings as f32),
-            Stroke::default()
-                .with_color(rgba(Color::BLACK, 0.06))
-                .with_width(r * 0.0025),
-        );
+    // Opposing satin highlights and paired cuts, kept above pixel pitch.
+    let sheen = 0.035 + luminance(base) * 0.13;
+    let satin: Fill = across_light(
+        c,
+        s,
+        &[
+            (0.0, rgba(Color::WHITE, sheen)),
+            (0.3, rgba(Color::BLACK, 0.042)),
+            (0.58, rgba(Color::WHITE, sheen * 0.66)),
+            (1.0, rgba(Color::BLACK, 0.095)),
+        ],
+    )
+    .into();
+    frame.fill(&Path::circle(c, s), satin);
+    let pitch = (r * 0.012).max(2.15);
+    for k in 1..(s / pitch) as usize {
+        let rad = k as f32 * pitch;
+        for (offset, colour) in [
+            (0.0, rgba(Color::BLACK, 0.095)),
+            (0.32, rgba(Color::WHITE, sheen)),
+        ] {
+            frame.stroke(
+                &Path::circle(c, rad + offset * pitch),
+                Stroke::default()
+                    .with_color(colour)
+                    .with_width(pitch * 0.23),
+            );
+        }
     }
     recess_edge(frame, c, s, r, rim);
 }
@@ -1163,7 +1112,7 @@ fn across_light(c: Point, s: f32, stops: &[(f32, Color)]) -> gradient::Linear {
     )
 }
 
-fn ring(frame: &mut Frame, c: Point, radius: f32, width: f32, paint: gradient::Linear) {
+pub(super) fn ring(frame: &mut Frame, c: Point, radius: f32, width: f32, paint: gradient::Linear) {
     frame.stroke(
         &Path::circle(c, radius),
         Stroke {

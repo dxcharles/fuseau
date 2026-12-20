@@ -19,11 +19,14 @@ const ENAMEL_EDGE: Color = rgb(0xEC, 0xE7, 0xDB);
 pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     let ink = ctx.print(INK);
     let case = ctx.case_metal(ROSE_GOLD);
-    let g = Geom::new(frame.size()).tinted(ctx.dial_tint(ENAMEL_CENTER));
+    let g = ctx
+        .design
+        .geom(frame.size())
+        .tinted(ctx.dial_tint(ENAMEL_CENTER));
     let r = g.dial;
 
     if !ctx.traced {
-        draw_case(frame, &g, case);
+        ctx.design.draw_case(frame, &g, case);
         radial_disc(
             frame,
             g.c,
@@ -108,7 +111,7 @@ fn draw_date_window(frame: &mut Frame, g: &Geom) {
 
 /// The date disc behind the window at 3.
 pub fn date_discs(size: Size, ctx: &Context) -> Vec<DateDisc> {
-    let g = Geom::new(size);
+    let g = ctx.design.geom(size);
     let r = g.dial;
     let rd = ctx.reading;
     vec![DateDisc {
@@ -133,8 +136,8 @@ fn draw_day_night(frame: &mut Frame, g: &Geom, is_day: bool, case: Metal) {
 }
 
 pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
-    let (blued, glint) = (ctx.hand_color(BLUED), ctx.hand_glint());
-    let g = Geom::new(frame.size());
+    let blued = ctx.hand_color(BLUED);
+    let g = ctx.design.geom(frame.size());
     let r = g.dial;
     let a = &ctx.angles;
     let (hour, minute) = (Pomme::hour(r), Pomme::minute(r, 0.86));
@@ -147,7 +150,7 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         0.010,
         a.hour as f32,
         blued,
-        |f, c, lit| hour.draw(f, c, lit.then_some(glint)),
+        |f, c, lit| hour.draw(f, c, lit.then(|| ctx.pomme_glint(a.hour))),
     );
     with_shadow(
         frame,
@@ -157,7 +160,7 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         0.016,
         a.minute as f32,
         blued,
-        |f, c, lit| minute.draw(f, c, lit.then_some(glint)),
+        |f, c, lit| minute.draw(f, c, lit.then(|| ctx.pomme_glint(a.minute))),
     );
     with_shadow(
         frame,
@@ -170,7 +173,9 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         |f, c, _| draw_seconds_hand(f, r, c),
     );
     ctx.hand_cap(frame, g.c, r * 0.036);
-    draw_glare(frame, &g);
+    if !ctx.traced {
+        draw_sapphire(frame, &g);
+    }
 }
 
 /// The case and the dial's ground, for the ray-traced renderer.

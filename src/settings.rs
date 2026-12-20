@@ -103,10 +103,16 @@ pub struct Settings {
     /// Light the cases and dials by ray tracing, where there is a GPU.
     #[serde(default)]
     pub ray_traced: bool,
+    /// Fit a winding crown on every case, including the software renderer.
+    #[serde(default)]
+    pub winding_crowns: bool,
     /// The room the ray-traced cases mirror: "studio" is computed, the
     /// others are photographed ones.
     #[serde(default = "default_room")]
     pub room: String,
+    /// Extra diffusion shared by all ray-traced rooms, from 0 to 1.
+    #[serde(default = "default_lighting_softness")]
+    pub lighting_softness: f32,
     /// Hide the menu row until the pointer is at the top edge.
     #[serde(default)]
     pub auto_hide: bool,
@@ -141,6 +147,10 @@ fn default_matte() -> f32 {
 
 fn default_room() -> String {
     "studio".into()
+}
+
+fn default_lighting_softness() -> f32 {
+    0.5
 }
 
 fn default_case() -> String {
@@ -242,7 +252,9 @@ impl Settings {
             home_matte: None,
             home_subsurface: None,
             ray_traced: false,
+            winding_crowns: false,
             room: default_room(),
+            lighting_softness: default_lighting_softness(),
             auto_hide: false,
             full_menu: false,
             hover_menu: false,
@@ -335,6 +347,7 @@ mod tests {
     #[test]
     fn first_run_follows_system_zone() {
         let s = Settings::first_run();
+        assert_eq!(s.lighting_softness, 0.5);
         assert!(s.home.is_none());
         assert_eq!(s.watches.len(), DEFAULT_CITIES.len());
         assert_eq!(s.watches[4].city.name, "Chennai");
@@ -361,7 +374,9 @@ mod tests {
 
     #[test]
     fn round_trips_through_ron() {
-        let s = Settings::first_run();
+        let mut s = Settings::first_run();
+        s.winding_crowns = true;
+        s.lighting_softness = 0.36;
         let text = ron::ser::to_string_pretty(&s, Default::default()).unwrap();
         let back: Settings = ron::from_str(&text).unwrap();
         assert_eq!(s, back);
@@ -374,7 +389,8 @@ mod tests {
                 .unwrap();
         assert_eq!(s.watches[0].city.name, "Oslo");
         assert_eq!(s.next_id(), 4);
-        assert!(!s.auto_hide && !s.full_menu && !s.hover_menu);
+        assert_eq!(s.lighting_softness, 0.5);
+        assert!(!s.auto_hide && !s.full_menu && !s.hover_menu && !s.winding_crowns);
     }
 
     #[test]
@@ -390,7 +406,9 @@ mod tests {
         s.size = WatchSize::Large;
         s.matte = 0.9;
         s.ray_traced = true;
+        s.winding_crowns = true;
         s.room = "atrium".into();
+        s.lighting_softness = 0.8;
         s.full_menu = true;
         let clocks = (s.home.clone(), s.watches.clone(), s.home_dial.clone());
         s.reset_shared();
@@ -399,6 +417,8 @@ mod tests {
             clocks
         );
         let fresh = Settings::first_run();
+        assert!(!s.winding_crowns);
+        assert_eq!(s.lighting_softness, 0.5);
         assert_eq!(
             (&s.theme, &s.case, &s.room),
             (&fresh.theme, &fresh.case, &fresh.room)

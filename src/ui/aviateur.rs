@@ -1,5 +1,5 @@
 //! "Aviateur" — a large pilot's watch in the observation-watch tradition:
-//! bead-blasted steel case, matte black dial, a
+//! satin steel case, polished bevel and optional conical crown, matte black dial, a
 //! triangle flanked by two dots at 12, bold luminous numerals, propeller
 //! hands, an eight-day power reserve at 3, day/night at 9 and a date at 6
 //! whose disc creeps through the evening and snaps over at midnight.
@@ -40,11 +40,14 @@ fn reserve_angle(fraction: f32) -> f32 {
 pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     let (print, lume) = (ctx.print(PRINT), ctx.print(LUME));
     let case = ctx.case_metal(STEEL);
-    let g = Geom::new(frame.size()).tinted(ctx.dial_tint(DIAL_CENTER));
+    let g = ctx
+        .design
+        .geom(frame.size())
+        .tinted(ctx.dial_tint(DIAL_CENTER));
     let r = g.dial;
 
     if !ctx.traced {
-        draw_case(frame, &g, case);
+        ctx.design.draw_case(frame, &g, case);
         radial_disc(frame, g.c, r, g.tint.of(DIAL_EDGE), g.tint.of(DIAL_CENTER));
     }
     sunburst(frame, g.c, r, &g.tint);
@@ -218,7 +221,7 @@ fn draw_date_aperture(frame: &mut Frame, g: &Geom) {
 /// The date disc behind the aperture at 6, white figures on black. Under
 /// a window at 6 the disc's rim moves from left to right.
 pub fn date_discs(size: Size, ctx: &Context) -> Vec<DateDisc> {
-    let g = Geom::new(size);
+    let g = ctx.design.geom(size);
     let r = g.dial;
     let rd = ctx.reading;
     vec![DateDisc {
@@ -280,7 +283,7 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let cap = ctx.hand_metal(ctx.furniture_metal(STEEL));
     let hand = ctx.hand_color(HAND);
     let lume = ctx.lume_inset(0.38);
-    let g = Geom::new(frame.size());
+    let g = ctx.design.geom(frame.size());
     let r = g.dial;
     let a = &ctx.angles;
     let rd = ctx.reading;
@@ -350,7 +353,9 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         |f, c, _| draw_seconds_hand(f, r, c),
     );
     draw_metal_cap(frame, g.c, r * 0.034, cap);
-    draw_glare(frame, &g);
+    if !ctx.traced {
+        draw_sapphire(frame, &g);
+    }
 }
 
 /// The case and the dial's ground, for the ray-traced renderer.

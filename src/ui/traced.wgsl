@@ -4,6 +4,15 @@
 // plane z = 0, seen from straight above; x runs right and y down the
 // screen. All colour is linear light until the last step.
 
+// See Lighting::uniforms. The diffuser changes the light in front of the
+// watch without changing the finish or the geometry of any surface.
+struct Lighting {
+    softness: f32,
+    variance: f32,
+    lamp_spread: f32,
+    fill: f32,
+}
+
 struct Uniforms {
     // Case reflectance, roughness.
     metal: vec4f,
@@ -12,10 +21,12 @@ struct Uniforms {
     // Dial edge, 1 if the target wants sRGB-encoded values.
     edge: vec4f,
     // Shape (0 round, 1 octagon, 2 diver), radius of the dial opening,
-    // 1 if the room is a map.
+    // Lighting (0 studio, 1 panorama, 2 Cyclorama), detail radius.
     form: vec4f,
-    // The diver's insert.
+    // Diver insert RGB and case radius relative to the tile.
     insert: vec4f,
+    lighting: Lighting,
+    bands: array<vec4f, 8>,
 }
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -41,10 +52,6 @@ fn vertex(@builtin(vertex_index) index: u32) -> Vertex {
     return out;
 }
 
-// The case fills 0.93 of the square, leaving room for its shadow.
-const CASE: f32 = 0.93;
-// Where a plain bezel begins: the radius of a full-sized dial.
-const RIM: f32 = 0.86;
 // Height of the opening's wall above the dial: a watch's dial sits just
 // under its bezel, not down a well.
 const WALL_HEIGHT: f32 = 0.010;
@@ -56,9 +63,6 @@ const CASE_FLATS: f32 = 0.9655;
 // The lamp that casts shadows: up and to the left, and wide enough for
 // soft ones.
 const LAMP: vec3f = vec3f(-0.5494, -0.5494, 0.6295);
-const LAMP_SPREAD: f32 = 0.11;
-// Share of the dial's light that comes from the room, not the lamp.
-const ROOM: f32 = 0.30;
 
 const GOLDEN: f32 = 2.3999632;
 
@@ -125,14 +129,14 @@ fn irradiance(at: vec2f) -> f32 {
     const RAYS: i32 = 6;
     for (var i = 0; i < RAYS; i++) {
         let turn = f32(i) * GOLDEN;
-        let out = sqrt((f32(i) + 0.5) / f32(RAYS)) * LAMP_SPREAD;
+        let out = sqrt((f32(i) + 0.5) / f32(RAYS)) * u.lighting.lamp_spread;
         let to = normalize(LAMP + (side * cos(turn) + up * sin(turn)) * out);
         lit += sees(p, to);
     }
     lit /= f32(RAYS);
     // The wall hides part of the room from a point at its foot.
     let open = 1.0 - 0.35 * exp(-(edge - rho) / (WALL_HEIGHT * 2.0));
-    return lit * (1.0 - ROOM) + ROOM * open;
+    return lit * (1.0 - u.lighting.fill) + u.lighting.fill * open;
 }
 
 // The dial at `p`: its own colour under the light that reaches it, or,
@@ -181,9 +185,10 @@ fn lamp(ray: vec3f, centre: vec3f, half_angle: f32, soft: f32) -> f32 {
 // a pale table under the watch, so that a surface turned away from the
 // lamps dims but never goes black.
 fn studio(ray: vec3f) -> f32 {
+    let s = u.lighting.softness;
     let walls = mix(0.27, 0.36, smoothstep(-0.5, 0.55, ray.z));
-    let key = 0.86 * lamp(ray, normalize(vec3f(-0.33, -0.33, 0.885)), 0.50, 0.13);
-    let glint = 2.2 * lamp(ray, LAMP, 0.14, 0.04);
+    let key = 0.86 * lamp(ray, normalize(vec3f(-0.33, -0.33, 0.885)), 0.50, 0.13 + 0.34 * s);
+    let glint = (2.2 - 1.5 * s) * lamp(ray, LAMP, 0.14, 0.04 + 0.22 * s);
     let fill = 0.30 * lamp(ray, normalize(vec3f(0.55, 0.55, 0.63)), 0.30, 0.18);
     return walls + key + glint + fill;
 }
@@ -191,14 +196,26 @@ fn studio(ray: vec3f) -> f32 {
 // The room along `ray`, blurred by `blur` radians: the made-up studio, or
 // the photographed one from its map.
 fn room(ray: vec3f, blur: f32) -> vec3f {
+    let fill = 0.40 * u.lighting.softness;
     if u.form.z < 0.5 {
-        return vec3f(studio(ray));
+        return vec3f(mix(studio(ray), 0.55, fill));
     }
     let across = atan2(ray.y, ray.x) / 6.2831853;
     let down = acos(clamp(ray.z, -1.0, 1.0)) / 3.1415927;
+    // Cyclorama's strip light is almost directly behind the camera. Diffuse
+    // it near the pole, leaving the side walls and their glints intact.
+    let diffuser = select(0.0, smoothstep(0.74, 0.94, ray.z), u.form.z > 1.5);
+    // Add the diffuser's variance to the surface blur. The same single
+    // lookup works for the case, the crystal and the engraved dial.
+    let base = max(blur, 0.095 * diffuser);
+    let spread = sqrt(base * base + u.lighting.variance);
     // The levels' blurs roughly double, from 0.035.
-    let level = clamp(log2(max(blur, 0.035) / 0.035), 0.0, 5.0);
-    return textureSampleLevel(room_map, room_sampler, vec2f(across, down), level).rgb;
+    let level = clamp(log2(max(spread, 0.035) / 0.035), 0.0, 5.0);
+    let light = textureSampleLevel(room_map, room_sampler, vec2f(across, down), level).rgb;
+    // Roll off the lamp in linear light, with a little fill from the sweep.
+    let peak = max(max(light.r, light.g), light.b);
+    let lit = light / (1.0 + diffuser * 0.46 * peak) + vec3f(0.060 * diffuser);
+    return mix(lit, vec3f(0.42), fill);
 }
 
 // The room as mirrored by a surface with this `normal`, seen from straight
@@ -206,7 +223,7 @@ fn room(ray: vec3f, blur: f32) -> vec3f {
 // across the grain of the finish and `along` with it: a polished surface
 // shows the lamps' edges, a blasted one their blur, a brushed one draws
 // them out into streaks.
-fn mirrored(normal: vec3f, rough: f32, along: f32) -> vec3f {
+fn mirrored(normal: vec3f, rough: f32, along: f32, across:vec2f) -> vec3f {
     let ray = vec3f(0.0, 0.0, -1.0) + 2.0 * normal.z * normal;
     // What the rays' spacing leaves out, the map's blur fills in.
     let blur = 0.6 * min(rough, along);
@@ -215,7 +232,8 @@ fn mirrored(normal: vec3f, rough: f32, along: f32) -> vec3f {
     for (var i = 0; i < RAYS; i++) {
         let turn = f32(i) * GOLDEN;
         let out = sqrt((f32(i) + 0.5) / f32(RAYS));
-        let scatter = vec3f(cos(turn) * out * rough, sin(turn) * out * along, 0.0);
+        let plane = across * (cos(turn) * rough) + vec2f(-across.y, across.x) * (sin(turn) * along);
+        let scatter = vec3f(out * plane, 0.0);
         seen += room(normalize(ray + scatter), blur);
     }
     return seen / f32(RAYS);
@@ -233,6 +251,9 @@ struct Facet {
     ceramic: f32,
     // Shade from parts standing above it.
     shade: f32,
+    circular: bool,
+    cut: bool,
+    gloss: f32,
 }
 
 // A surface leaning `tilt` radians from level towards `out`.
@@ -246,19 +267,71 @@ fn foot_tilt(rho: f32, inner: f32) -> f32 {
     return mix(-0.95, -0.42, smoothstep(inner + 0.003, inner + 0.010, rho));
 }
 
-// The profile of a plain bezel from its foot at `inner` to the case's
-// edge: the flange and chamfer, a broad top that is gently domed, level
-// by the chamfer and leaning outward by the shoulder, and the rounded
-// shoulder itself. The dome is what lets the top show the room turning
-// round it; a dead-level one would mirror a single patch of ceiling.
-fn bezel_tilt(rho: f32, inner: f32) -> f32 {
-    let top = smoothstep(inner + 0.024, inner + 0.036, rho);
-    let dome = mix(0.04, 0.34, smoothstep(inner + 0.03, 0.965, rho));
-    let turn = smoothstep(0.955, 1.0, rho);
-    return mix(mix(foot_tilt(rho, inner), dome, top), 0.80, turn * turn);
+// Each band holds its outer limit, two normal angles, and a surface code.
+// See Design::uniforms in case.rs. Use the normalised band position to
+// turn the light across the profile without changing the dial diameter.
+fn bezel(p: vec2f, inner: f32, pixel: f32) -> Facet {
+    let rho = length(p);
+    let radial = p / rho;
+    let tangent = vec2f(-radial.y, radial.x);
+    let t = (rho - inner) / (1.0 - inner);
+    var band = u.bands[0];
+    var left = 0.0;
+    var after_step = false;
+    for (var i = 1; i < 8; i++) {
+        if t <= band.x { break; }
+        left = band.x;
+        after_step = band.w < 0.0;
+        band = u.bands[i];
+    }
+    let v = smoothstep(left, band.x, t);
+    let tilt = mix(band.y, band.z, v);
+    let finish = band.w;
+    let roughness = clamp((u.metal.a - 0.08) / 0.82, 0.0, 1.0);
+    let matte = roughness * roughness;
+    var f: Facet;
+    f.circular = true;
+    f.normal = leaning(radial, tilt);
+    f.rough = 0.045;
+    f.along = 0.025;
+    f.shade = 1.0;
+    f.gloss = 0.0;
+    if finish < 0.0 {
+        // Gasket and the seam beneath a raised bezel.
+        f.shade = 0.17;
+    } else if finish < 0.5 {
+        f.gloss = 0.74;
+    } else if finish < 2.5 {
+        // Fine circular tool marks. Fade out before the grooves alias.
+        let brushed = finish > 1.5;
+        f.rough = select(0.145, 0.36, brushed);
+        f.along = f.rough * 0.39;
+        let fine = 1.0 - smoothstep(1.4, 3.1, pixel * 960.0);
+        let grain = 0.064 * sin(960.0 * rho + 0.5 * sin(57.0 * rho));
+        f.shade = select(1.10, 0.87, brushed) + fine * grain;
+    } else {
+        // Shallow scallops cut into the side, separated by broad lands.
+        // Blend the groove into the shoulder so it cannot flash across
+        // the full width of the rim when the room has bright strip lights.
+        let phase = finish * atan2(p.y, p.x);
+        let visible = 1.0 - smoothstep(1.3, 3.1, pixel * finish / rho);
+        let cut = visible * smoothstep(0.36 - 0.69 * v, 1.0, cos(phase));
+        let slope = 0.43 * cut * sin(phase);
+        f.normal = normalize(leaning(radial, tilt - cut * 0.12) + vec3f(tangent * slope, 0.0));
+        f.rough = 0.26;
+        f.along = 0.19;
+        f.shade = 0.94 - 0.58 * cut;
+        f.cut = true;
+    }
+    if after_step {
+        f.shade *= mix(0.42, 1.0, smoothstep(0.0, 0.012, (t - left) * (1.0 - inner)));
+    }
+    f.rough = mix(f.rough, 0.72, matte);
+    f.along = mix(f.along, 0.68, matte);
+    return f;
 }
 
-fn facet(p: vec2f) -> Facet {
+fn facet(p: vec2f, pixel: f32) -> Facet {
     let rho = length(p);
     let out = p / max(rho, 1e-6);
     let rough = u.metal.a * 0.75 + 0.012;
@@ -270,8 +343,7 @@ fn facet(p: vec2f) -> Facet {
     f.shade = 1.0;
 
     if kind < 0.5 {
-        f.normal = leaning(out, bezel_tilt(rho, opening()));
-        return f;
+        return bezel(p, opening(), pixel);
     }
 
     if kind < 1.5 {
@@ -311,31 +383,39 @@ fn facet(p: vec2f) -> Facet {
 
     // Plongeur. A polished lip round the dial, the insert, then the
     // bezel's grip out to the case's edge.
+    let rim = u.form.w;
     if rho < opening() * 1.03 {
         f.normal = leaning(out, foot_tilt(rho, opening()));
-    } else if rho < RIM {
-        // The insert slopes gently outward, and is glazed.
-        f.normal = leaning(out, 0.10);
-        f.rough = 0.03;
-        f.along = 0.03;
+    } else if rho < rim {
+        let ring = (rho - opening() * 1.03) / (rim - opening() * 1.03);
+        f.normal = leaning(out, mix(0.06, 0.18, ring));
+        f.rough = 0.09;
+        f.along = 0.09;
         f.ceramic = 1.0;
+        f.shade = 0.58 + 0.42 * smoothstep(0.0, 0.065, min(ring, 1.0 - ring));
     } else {
-        let turn = smoothstep(0.955, 1.0, rho);
-        let grip = mix(-0.30, 0.10, smoothstep(RIM, RIM + 0.012, rho))
-            + 0.24 * smoothstep(RIM + 0.012, 0.965, rho);
-        f.normal = leaning(out, mix(grip, 0.80, turn * turn));
+        return bezel(p, rim, pixel);
     }
     return f;
 }
 
 // The case at `p`, a point between the dial and the case's edge.
-fn body(p: vec2f) -> vec3f {
-    let f = facet(p);
-    let seen = mirrored(f.normal, f.rough, f.along);
+fn body(p: vec2f, pixel: f32) -> vec3f {
+    let f = facet(p, pixel);
+    let across = select(vec2f(1.0, 0.0), normalize(p), f.circular);
+    var seen = mirrored(f.normal, f.rough, f.along, across);
+    if f.cut {
+        // Light reflected between the two walls of a cut fills dark
+        // recesses. Keep its peak lower than the polished retaining lip.
+        let peak = max(max(seen.r, seen.g), seen.b);
+        seen = vec3f(0.11) + seen / (1.0 + 0.48 * peak);
+    }
     var colour: vec3f;
     if f.ceramic > 0.5 {
-        // Ceramic: its own colour, under a glaze that mirrors a little.
-        colour = u.insert.rgb * 0.9 + 0.05 * seen;
+        // Keep the glaze below the engraved scale even in an HDR studio.
+        // Compress the highlight by its peak channel to preserve its hue.
+        let peak = max(max(seen.r, seen.g), seen.b);
+        colour = u.insert.rgb * 0.9 + 0.034 * seen / (1.0 + 0.35 * peak);
     } else {
         // A metal reflects in its own colour, whiter at a glancing angle,
         // and a coated one has a thin clear sheen over it besides.
@@ -348,6 +428,28 @@ fn body(p: vec2f) -> vec3f {
         let dim = 1.0 - smoothstep(0.25, 0.9, dot(seen, vec3f(0.2126, 0.7152, 0.0722)));
         colour *= mix(vec3f(1.0), hue, 0.85 * dim);
     }
+    if f.circular {
+        // Studio strip lights with a dark flag between them. Photographed
+        // environments supply their own highlights. A polished blue or
+        // black coating also reflects light at the clear outer surface.
+        let ray = reflect(vec3f(0.0, 0.0, -1.0), f.normal);
+        let gloss = clamp(1.0 - f.rough * 1.85, 0.0, 1.0);
+        var reflection = seen * 0.085;
+        if u.form.z < 0.5 {
+            // Wider strips spread the same light over a larger angle.
+            let s = u.lighting.softness;
+            let w = 0.045 + f.rough * 0.54 + 0.24 * s;
+            let strength = 1.0 / (1.0 + 1.2 * s);
+            let h = dot(ray.xy, vec2f(-0.86, 0.51));
+            let band = strength * (1.0 - smoothstep(0.07, 0.07 + w, abs(h - 0.40)));
+            let fill = strength * (1.0 - smoothstep(0.12, 0.12 + w, abs(h + 0.68)));
+            let flag = smoothstep(0.01, 0.12 + w, abs(h + 0.13));
+            let gain = 0.63 + 1.6 * band + 0.83 * fill;
+            colour *= mix(1.0, gain * (0.38 + 0.62 * flag), gloss * (1.0 - 0.68 * s));
+            reflection = vec3f(0.9, 0.96, 1.0) * (0.042 + 0.25 * band + 0.185 * fill);
+        }
+        colour += gloss * (0.08 + f.gloss) * reflection;
+    }
     colour *= f.shade;
     // A fine dark edge keeps the silhouette crisp on any window.
     colour *= mix(1.0, 0.82, smoothstep(-0.012, 0.0, beyond_case(p)));
@@ -355,13 +457,74 @@ fn body(p: vec2f) -> vec3f {
 }
 
 // The case or the dial at `p`, with the dial's colour already found.
-fn surface(p: vec2f, ground: vec3f) -> vec3f {
+fn surface(p: vec2f, ground: vec3f, pixel: f32) -> vec3f {
     let rho = length(p);
     if rho < opening() {
         return ground;
     }
     // Past the silhouette, a point just inside it.
-    return body(p * (1.0 - max(beyond_case(p), 0.0) / max(rho, 1e-6)) * 0.9995);
+    return body(p * (1.0 - max(beyond_case(p), 0.0) / max(rho, 1e-6)) * 0.9995, pixel);
+}
+
+// A pair of crossing rose-engine cuts. Their slopes perturb the
+// surface normal. Fade each cut as its pitch approaches two pixels.
+fn engraved(q: vec2f, px: f32, base: vec3f) -> vec3f {
+    let r = max(length(q), 0.0001);
+    let radial = q / r;
+    let tangent = vec2f(-radial.y, radial.x);
+    let turn = atan2(q.y, q.x);
+    let boundary = u.form.w;
+    var slope: vec2f;
+    var value: f32;
+    if r < boundary {
+        // Choose a whole number of cuts for each scale to keep the
+        // pattern continuous at the seam, even on the compact watch.
+        let cuts = clamp(round(0.55 / px), 48.0, 88.0);
+        let phase = cuts * turn;
+        let wave = 50.26548 * r / boundary;
+        let depth = 1.0 - smoothstep(1.5, 3.15, px * (cuts / r + 65.0));
+        let a = sin(phase + 2.05 * sin(wave));
+        let b = sin(phase - 2.05 * sin(wave));
+        slope = depth * (0.21 * (a + 0.56*b) * tangent
+              + 0.16 * cos(wave) * (a - 0.56*b) * radial);
+        // A sharp shadow in the trough and a polished arris beside it.
+        let groove = cos(phase + 2.05 * sin(wave));
+        let notch = max(groove, 0.0);
+        value = 0.89 + depth * (0.060 * (a + b) - 0.145 * notch * notch * notch);
+    } else {
+        let grain = (1.0 - smoothstep(1.6, 3.2, 440.0 * px)) * sin(r * 440.0);
+        slope = radial * (0.085 + 0.055 * grain);
+        value = 0.97 + 0.025 * grain;
+    }
+    let normal = normalize(vec3f(slope, 1.0));
+    let reflection = room(reflect(vec3f(0.0,0.0,-1.0),normal), 0.13);
+    let sheen = reflection / (0.65 + reflection);
+    return base * (value + 0.22 * (normal.z - 1.0) + 0.30 * (sheen - 0.47))
+        + (0.001 + 0.021 * length(slope)) * sheen;
+}
+
+// A separate, premultiplied layer above the hands. The sapphire is
+// almost flat in the middle, with a much faster roll at the perimeter.
+@fragment
+fn sapphire(in: Vertex) -> @location(0) vec4f {
+    let q = in.at / (u.insert.a * opening());
+    let r = length(q);
+    let px = length(dpdx(q));
+    if r >= 1.0 { return vec4f(0.0); }
+    let edge = smoothstep(0.87, 1.0, r);
+    let n = normalize(vec3f(q * (0.23 + 0.32 * edge), 1.0));
+    let ray = reflect(vec3f(0.0, 0.0, -1.0), n);
+    let seen = room(ray, 0.055);
+    let energy = dot(seen, vec3f(0.2126,0.7152,0.0722));
+    let highlight = max(energy - 0.42, 0.0);
+    let intensity = highlight / (0.85 + highlight);
+    let lip = smoothstep(0.978, 0.997, r);
+    let alpha = (0.012 * edge + 0.055 * lip + intensity * (0.043 + 0.095 * edge))
+        * smoothstep(0.0, px, 1.0 - r);
+    let coating = mix(vec3f(0.84,0.90,1.0),vec3f(0.46,0.51,1.0), edge);
+    var colour = coating * clamp(seen / max(energy, 0.2), vec3f(0.45), vec3f(1.2));
+    if u.edge.a > 0.5 { colour = encode(colour); }
+    return vec4f(colour * alpha, alpha);
 }
 
 // ----------------------------------------------------------------- pixel
@@ -381,7 +544,7 @@ fn encode(c: vec3f) -> vec3f {
 
 @fragment
 fn fragment(in: Vertex) -> @location(0) vec4f {
-    let p = in.at / CASE;
+    let p = in.at / u.insert.a;
     let rho = length(p);
     // One pixel across and down, in case radii.
     let across = dpdx(p);
@@ -395,6 +558,9 @@ fn fragment(in: Vertex) -> @location(0) vec4f {
         var ground = vec3f(0.0);
         if rho < opening() + 2.0 * pixel {
             ground = dial(p * min(1.0, (opening() - 1e-4) / max(rho, 1e-6)));
+            if u.form.x < 0.5 && u.form.w > 0.0 {
+                ground = engraved(p / opening(), pixel / opening(), ground);
+            }
         }
         // Edges and the case's reflections are not: eight rays a pixel,
         // averaged in linear light.
@@ -409,7 +575,7 @@ fn fragment(in: Vertex) -> @location(0) vec4f {
             vec2f(0.4375, -0.4375),
         );
         for (var i = 0; i < 8; i++) {
-            colour += surface(p + grid[i].x * across + grid[i].y * down, ground);
+            colour += surface(p + grid[i].x * across + grid[i].y * down, ground, pixel);
         }
         colour /= 8.0;
     }

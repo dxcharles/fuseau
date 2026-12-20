@@ -50,7 +50,6 @@ pub fn moon_age_days(at: Timestamp) -> f64 {
 }
 
 /// Fraction of the disc illuminated (0 new … 1 full).
-#[allow(dead_code)] // for a future numeric moon readout
 pub fn moon_illumination(age_days: f64) -> f64 {
     (1.0 - (TAU * age_days / SYNODIC_MONTH).cos()) / 2.0
 }
@@ -109,6 +108,39 @@ pub const WEEKDAYS: [&str; 7] = ["LUN", "MAR", "MER", "JEU", "VEN", "SAM", "DIM"
 pub const MONTHS: [&str; 12] = [
     "JANV", "FÉVR", "MARS", "AVR", "MAI", "JUIN", "JUIL", "AOÛT", "SEPT", "OCT", "NOV", "DÉC",
 ];
+
+/// Both retrograde pointers and the window discs share a midnight release.
+/// The angles interpolate on the scale, so a return traverses the whole
+/// arc in reverse instead of taking a shortcut through the windows.
+#[derive(Debug, Clone, Copy)]
+pub struct CalendarJump {
+    pub from: Calendar,
+    pub progress: f32,
+}
+
+impl CalendarJump {
+    pub fn active(hour: u8, minute: u8, seconds: f64) -> bool {
+        hour == 0 && minute == 0 && (0.0..0.38).contains(&seconds)
+    }
+
+    pub fn at(date: Date, hour: u8, minute: u8, seconds: f64) -> Option<Self> {
+        if !Self::active(hour, minute, seconds) {
+            return None;
+        }
+        let from = Calendar::new(date.checked_add(jiff::Span::new().days(-1)).ok()?);
+        let t = seconds as f32;
+        // Accelerate into the stop, rebound once, then settle. Limit the
+        // recoil even for the long return from the 31st.
+        let progress = if t < 0.23 {
+            let u = t / 0.23;
+            1.008 * u * u * (3.0 - 2.0 * u)
+        } else {
+            let v = (t - 0.23) / 0.15;
+            1.0 + 0.008 * (1.0 - v).powi(2) * (std::f32::consts::TAU * v).cos()
+        };
+        Some(Self { from, progress })
+    }
+}
 
 // --------------------------------------------------------------- tourbillon
 
@@ -360,6 +392,35 @@ fn winding_progress(t: f64, count: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn calendar_returns_follow_the_previous_civil_date() {
+        use super::{Calendar, CalendarJump};
+        use jiff::civil::date;
+        for (today, last) in [
+            (date(2028, 3, 1), 29),
+            (date(2027, 3, 1), 28),
+            (date(2100, 3, 1), 28),
+            (date(2026, 5, 1), 30),
+            (date(2028, 1, 1), 31),
+        ] {
+            let at = |t| CalendarJump::at(today, 0, 0, t);
+            let jump = at(0.0).unwrap();
+            assert_eq!(jump.from.day, last);
+            assert_eq!(jump.progress, 0.0);
+            assert!((0.4..0.6).contains(&at(0.115).unwrap().progress));
+            assert!(at(0.23).unwrap().progress > 1.0);
+            assert!((at(0.379).unwrap().progress - 1.0).abs() < 0.00001);
+            assert!(at(0.38).is_none());
+            assert!(CalendarJump::at(today, 1, 0, 0.0).is_none());
+            assert!(CalendarJump::at(today, 0, 1, 0.0).is_none());
+        }
+        let monday = date(2026, 12, 21);
+        let previous = CalendarJump::at(monday, 0, 0, 0.0).unwrap().from;
+        assert_eq!((previous.weekday, Calendar::new(monday).weekday), (6, 0));
+        assert_eq!((previous.day, previous.month), (20, 12));
+        assert_eq!(Calendar::new(date(2028, 1, 1)).leap_cycle, 0);
+    }
+
     #[test]
     fn date_creeps_through_the_evening_then_snaps_at_midnight() {
         use super::{DATE_CREEP, date_disc_offset as d, date_snapping};

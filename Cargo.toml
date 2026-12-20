@@ -7,6 +7,8 @@ license = "MIT OR Apache-2.0"
 
 [dependencies]
 directories = "6.0.0"
+# Read reflected light for moving steel parts from our RGBA16F room maps.
+half = "2.7"
 iced = { version = "0.14", features = ["canvas"] }
 # System tzdb on macOS/Linux, bundled copy everywhere as a fallback.
 jiff = { version = "1", features = ["tzdb-bundle-always"] }
@@ -16,6 +18,9 @@ serde = { version = "1.0.230", features = ["derive"] }
 # wgpu 27 pulls in block 0.1.6 (via metal), which triggers a future-incompat
 # warning; upgrading past wgpu 27 (once iced supports it) clears it.
 wgpu = { version = "27", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Graphics_Gdi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.release]
 lto = "thin"

@@ -28,11 +28,14 @@ const OPENING: f32 = 0.775;
 pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     let print = ctx.print(PRINT);
     let case = ctx.case_metal(STEEL);
-    let g = Geom::new(frame.size()).tinted(ctx.dial_tint(DIAL_CENTER));
+    let g = ctx
+        .design
+        .geom(frame.size())
+        .tinted(ctx.dial_tint(DIAL_CENTER));
     let r = g.dial * OPENING;
 
     if !ctx.traced {
-        draw_case(frame, &g, case);
+        ctx.design.draw_case(frame, &g, case);
     }
     draw_bezel(frame, &g, case, ctx.engraving(ENGRAVING), ctx.traced);
 
@@ -135,7 +138,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
 
 /// The date disc behind the window at 3.
 pub fn date_discs(size: Size, ctx: &Context) -> Vec<DateDisc> {
-    let g = Geom::new(size);
+    let g = ctx.design.geom(size);
     let r = g.dial * OPENING;
     let rd = ctx.reading;
     vec![DateDisc {
@@ -190,10 +193,13 @@ fn draw_bezel(frame: &mut Frame, g: &Geom, case: Metal, engraving: Color, traced
                 b.close();
             });
             frame.fill(&tri, engraving);
+            let pearl = g.polar(mid + band * 0.085, 0.0);
             frame.fill(
-                &Path::circle(g.polar(mid + band * 0.10, 0.0), band * 0.13),
-                LUME,
+                &Path::circle(pearl, band * 0.186),
+                metal_bands(pearl, band * 0.186, WHITE_GOLD, true),
             );
+            frame.fill(&Path::circle(pearl, band * 0.15), INSERT);
+            radial_disc(frame, pearl, band * 0.124, rgb(0xAF, 0xB5, 0xAC), LUME);
         } else if i % 10 == 0 {
             frame.with_save(|f| {
                 let at = g.polar(mid, a);
@@ -305,7 +311,7 @@ fn lollipop(frame: &mut Frame, r: f32, color: Color, lit: bool) {
 }
 
 pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
-    let g = Geom::new(frame.size());
+    let g = ctx.design.geom(frame.size());
     let r = g.dial * OPENING;
     let a = &ctx.angles;
     let metal = ctx.hand_color(WHITE_GOLD.mid);
@@ -354,5 +360,7 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         |f, c, lit| lollipop(f, r, c, lit),
     );
     draw_metal_cap(frame, g.c, r * 0.040, ctx.hand_metal(WHITE_GOLD));
-    draw_glare(frame, &Geom { dial: r, ..g });
+    if !ctx.traced {
+        draw_sapphire(frame, &Geom { dial: r, ..g });
+    }
 }

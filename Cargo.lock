@@ -920,6 +920,7 @@ name = "fuseau"
 version = "0.1.39"
 dependencies = [
  "directories",
+ "half",
  "iced",
  "iced_core",
  "iced_graphics",
@@ -930,6 +931,7 @@ dependencies = [
  "serde",
  "tiny-skia",
  "wgpu",
+ "windows-sys 0.61.2",
  "winresource",
 ]
 

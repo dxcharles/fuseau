@@ -1,9 +1,7 @@
 //! "Grande Complication" — white-gold case, silver guilloché dial,
 //! Roman chapter ring and four complications:
 //!
-//! * 12 — moon phase; the sky turns pale by day and deep blue by night,
-//!   doubling as the AM/PM indication a world clock needs. Mirrored for
-//!   southern-hemisphere cities, where the moon waxes from the left.
+//! * 12 - a gold moon on blue lacquer, mirrored in the southern hemisphere.
 //! * 9  — perpetual calendar: day of the week, month in a window.
 //! * 3  — perpetual calendar: date, leap-year cycle in a window.
 //! * 6  — flying one-minute tourbillon, which also shows the seconds.
@@ -11,13 +9,13 @@
 use std::f32::consts::{PI, TAU};
 
 use iced::widget::canvas::{Fill, Frame, Path, Stroke, gradient, path::Arc};
-use iced::{Color, Point, Size};
+use iced::{Color, Point, Size, Vector};
 
 use super::common::*;
 use super::face::Context;
 use super::fonts;
-use super::traced::{Ground, Shape};
-use crate::complications::{MONTHS, Tourbillon, WEEKDAYS, moon_disc_angle};
+use super::traced::{Ground, Lighting, Shape};
+use crate::complications::{Calendar, CalendarJump, MONTHS, Tourbillon, WEEKDAYS, moon_disc_angle};
 
 // Dial furniture, in dial radii from the centre.
 const SUB_X: f32 = 0.44;
@@ -51,24 +49,33 @@ fn date_angle(day: u8) -> f32 {
 // =================================================================== dial
 
 pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
-    let (blued, glint) = (ctx.hand_color(BLUED), ctx.hand_glint());
     let ink = ctx.print(INK);
-    let g = Geom::new(frame.size()).tinted(ctx.dial_tint(SILVER_MID));
+    let g = ctx
+        .design
+        .geom(frame.size())
+        .tinted(ctx.dial_tint(SILVER_MID));
     let r = g.dial;
 
     let case = ctx.case_metal(WHITE_GOLD);
     if !ctx.traced {
-        draw_case(frame, &g, case);
+        ctx.design.draw_case(frame, &g, case);
 
         // Chapter ring, then the engine-turned centre.
         radial_disc(frame, g.c, r, g.tint.of(SILVER_EDGE), g.tint.of(SILVER_MID));
-    }
-    sunburst(frame, g.c, r, &g.tint);
-    if !ctx.traced {
+        sunburst(frame, g.c, r, &g.tint);
         inner_shadow(frame, g.c, r, r * 0.008, 0.12);
         subsurface(frame, g.c, r, g.tint.of(SILVER_MID), ctx.subsurface);
+        draw_guilloche(frame, &g);
     }
-    draw_guilloche(frame, &g);
+    let fillet = r * GUILLOCHE_R;
+    inner_shadow(frame, g.c, fillet, r * 0.004, 0.19);
+    polished_rim(
+        frame,
+        g.c,
+        fillet,
+        r * 0.009,
+        ctx.furniture_metal(WHITE_GOLD),
+    );
     draw_railway_track(frame, &g, ink);
     draw_roman_numerals(frame, &g, ink);
 
@@ -89,88 +96,171 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
         rgba(ink, 0.8),
     );
 
-    let cal = &ctx.calendar;
     let day_sub = g.at(-SUB_X, 0.0);
     let date_sub = g.at(SUB_X, 0.0);
     draw_subdial_base(frame, day_sub, r * SUB_R, r, g.tint);
     draw_subdial_base(frame, date_sub, r * SUB_R, r, g.tint);
     draw_weekday_scale(frame, day_sub, r * SUB_R, ink);
     draw_date_scale(frame, date_sub, r * SUB_R, ink);
-    sub_window(frame, day_sub, r * SUB_R, MONTHS[cal.month as usize - 1]);
-    let leap = match cal.leap_cycle {
-        0 => "BISS.".to_string(),
-        n => n.to_string(),
-    };
-    sub_window(frame, date_sub, r * SUB_R, &leap);
+    let metal = ctx.furniture_metal(WHITE_GOLD);
+    for center in [day_sub, date_sub] {
+        let (at, size) = window_geometry(center, r * SUB_R);
+        bevelled_date_window(frame, at, size, metal);
+    }
+    // Only the changing discs need a separate, clipped canvas layer.
+    if !changing_discs(ctx) {
+        for (center, text) in [day_sub, date_sub]
+            .into_iter()
+            .zip(inscriptions(ctx.calendar))
+        {
+            let (at, size) = window_geometry(center, r * SUB_R);
+            draw_window_text(frame, at, size, text);
+        }
+    }
 
     draw_moon_phase(frame, &g, ctx);
     draw_tourbillon_aperture(frame, &g, case);
 
-    // Calendar hands only move at midnight, so they live in the cached
-    // layer (beneath the main hands either way).
-    let s = r * SUB_R;
-    let hand = Pomme::sub(s);
-    with_shadow(
-        frame,
-        ctx.subsurface,
-        day_sub,
-        r,
-        0.006,
-        weekday_angle(cal.weekday),
-        blued,
-        |f, c, lit| hand.draw(f, c, lit.then_some(glint)),
-    );
-    with_shadow(
-        frame,
-        ctx.subsurface,
-        date_sub,
-        r,
-        0.006,
-        date_angle(cal.day),
-        blued,
-        |f, c, lit| hand.draw(f, c, lit.then_some(glint)),
-    );
-    ctx.hand_cap(frame, day_sub, s * 0.10);
-    ctx.hand_cap(frame, date_sub, s * 0.10);
+    if !jump_active(ctx) {
+        draw_calendar_hands(frame, &g, ctx, None);
+    }
 }
 
-/// Engine-turned centre: a radiating wave pattern, cut so fine that it
-/// reads as a shimmer.
+fn jump_active(ctx: &Context) -> bool {
+    let rd = ctx.reading;
+    CalendarJump::active(rd.hour, rd.minute, rd.seconds)
+}
+
+fn jump(ctx: &Context) -> Option<CalendarJump> {
+    let rd = ctx.reading;
+    CalendarJump::at(rd.date, rd.hour, rd.minute, rd.seconds)
+}
+
+fn changing_discs(ctx: &Context) -> bool {
+    ctx.calendar.day == 1 && jump(ctx).is_some()
+}
+
+fn draw_calendar_hands(frame: &mut Frame, g: &Geom, ctx: &Context, motion: Option<CalendarJump>) {
+    let cal = ctx.calendar;
+    let from = motion.map_or(cal, |m| m.from);
+    let advance = motion.map_or(1.0, |m| m.progress);
+    let s = g.dial * SUB_R;
+    // End inside the printed scale. The needle points at the reading
+    // without covering the letters, even at the two ends of the arc.
+    let lance = Path::new(|b| {
+        b.move_to(Point::new(0.0, -0.44 * s));
+        b.line_to(Point::new(0.046 * s, -0.14 * s));
+        b.line_to(Point::new(0.0, 0.14 * s));
+        b.line_to(Point::new(-0.046 * s, -0.14 * s));
+        b.close();
+    });
+    for (x, initial, target) in [
+        (
+            -SUB_X,
+            weekday_angle(from.weekday),
+            weekday_angle(cal.weekday),
+        ),
+        (SUB_X, date_angle(from.day), date_angle(cal.day)),
+    ] {
+        let c = g.at(x, 0.0);
+        let angle = initial + (target - initial) * advance;
+        with_shadow(
+            frame,
+            ctx.subsurface,
+            c,
+            g.dial,
+            0.006,
+            angle,
+            ctx.hand_color(BLUED),
+            |f, col, lit| {
+                f.fill(&lance, col);
+                if lit {
+                    f.stroke(
+                        &Path::line(
+                            Point::new(0.0, -0.40 * s),
+                            Point::new(-0.018 * s, -0.075 * s),
+                        ),
+                        Stroke::default()
+                            .with_color(ctx.hand_glint())
+                            .with_width(0.018 * s),
+                    );
+                }
+            },
+        );
+        ctx.hand_cap(frame, c, s * 0.082);
+    }
+}
+
+/// Machined lip, with inner and outer bevels facing opposite ways.
+fn polished_rim(frame: &mut Frame, c: Point, s: f32, width: f32, metal: Metal) {
+    for (offset, weight, reverse) in [(0.0, 1.0, false), (-0.31, 0.38, true)] {
+        let paint = metal_fill(c, s, [metal.light, metal.mid, metal.dark], reverse);
+        frame.stroke(
+            &Path::circle(c, s + width * offset),
+            Stroke {
+                style: paint.style,
+                width: width * weight,
+                ..Stroke::default()
+            },
+        );
+    }
+}
+
+/// Canvas counterpart of the shader's grain d'orge. Each mirrored pass
+/// of the rose engine cuts through the last, leaving barley-shaped facets.
 fn draw_guilloche(frame: &mut Frame, g: &Geom) {
     let r = g.dial;
     let outer = r * GUILLOCHE_R;
-    frame.fill(&Path::circle(g.c, outer), g.tint.of(rgb(0xE6, 0xE7, 0xE3)));
-    const LINES: usize = 220;
-    const SEGMENTS: usize = 28;
-    for i in 0..LINES {
-        let base = i as f32 / LINES as f32 * TAU;
-        let path = Path::new(|b| {
-            for k in 0..=SEGMENTS {
-                let t = k as f32 / SEGMENTS as f32;
-                let rad = outer * (0.04 + 0.96 * t);
-                let wobble = 0.018 * (t * 9.0 * TAU).sin();
-                let p = g.polar(rad, base + wobble);
-                if k == 0 {
-                    b.move_to(p);
-                } else {
-                    b.line_to(p);
-                }
-            }
-        });
+    let pitch = (r * 0.014).max(2.0);
+    for k in 1..((r - outer) / pitch) as usize {
         frame.stroke(
-            &path,
+            &Path::circle(g.c, outer + k as f32 * pitch),
             Stroke::default()
-                .with_color(rgba(Color::BLACK, 0.075))
-                .with_width(r * 0.0035),
+                .with_color(rgba(Color::BLACK, 0.052))
+                .with_width(pitch * 0.28),
         );
     }
-    inner_shadow(frame, g.c, outer, r * 0.006, 0.10);
-    frame.stroke(
+    let silver = g.tint.of(rgb(0xE3, 0xE3, 0xDF));
+    frame.fill(
         &Path::circle(g.c, outer),
-        Stroke::default()
-            .with_color(rgba(g.tint.ink(INK), 0.45))
-            .with_width(r * 0.004),
+        metal_fill(
+            g.c,
+            outer,
+            [
+                lerp(silver, Color::WHITE, g.tint.sheen(0.28)),
+                silver,
+                lerp(silver, Color::BLACK, 0.08),
+            ],
+            false,
+        ),
     );
+    let count = (outer * 0.8).clamp(48.0, 88.0) as usize;
+    for i in 0..count {
+        let base = TAU * i as f32 / count as f32;
+        let light = facet_light(base + PI / 2.0);
+        for (direction, strength) in [(1.0, 1.0), (-1.0, 0.66)] {
+            for (offset, color) in [
+                (
+                    -0.14,
+                    rgba(Color::WHITE, g.tint.sheen((0.28 + 0.48 * light) * strength)),
+                ),
+                (0.14, rgba(Color::BLACK, (0.20 - 0.105 * light) * strength)),
+            ] {
+                let path = Path::new(|b| {
+                    for k in 0..=96 {
+                        let t = 0.18 + 0.82 * k as f32 / 96.0;
+                        let wave = direction * 2.05 * (8.0 * TAU * t).sin();
+                        let p = g.polar(outer * t, base + (wave + offset * TAU) / count as f32);
+                        if k == 0 { b.move_to(p) } else { b.line_to(p) }
+                    }
+                });
+                frame.stroke(
+                    &path,
+                    Stroke::default().with_color(color).with_width(r * 0.0045),
+                );
+            }
+        }
+    }
 }
 
 fn draw_railway_track(frame: &mut Frame, g: &Geom, ink: Color) {
@@ -201,6 +291,15 @@ fn draw_roman_numerals(frame: &mut Frame, g: &Geom, ink: Color) {
     let r = g.dial;
     for (i, n) in NUMERALS.iter().enumerate() {
         let a = i as f32 / 12.0 * TAU;
+        let shadow = g.polar(r * 0.82, a) + Vector::new(r * 0.0025, r * 0.0035);
+        label(
+            frame,
+            n,
+            shadow,
+            r * 0.095,
+            fonts::DIAL_ROMAN,
+            rgba(Color::BLACK, 0.19),
+        );
         label(
             frame,
             n,
@@ -230,12 +329,12 @@ fn draw_weekday_scale(frame: &mut Frame, c: Point, s: f32, ink: Color) {
         label(
             frame,
             day,
-            polar(c, s * 0.62, a),
-            s * 0.20,
+            polar(c, s * 0.615, a),
+            s * 0.215,
             fonts::DIAL_ROMAN,
             ink,
         );
-        frame.fill(&Path::circle(polar(c, s * 0.90, a), s * 0.025), ink);
+        frame.fill(&Path::circle(polar(c, s * 0.916, a), s * 0.023), ink);
     }
 }
 
@@ -256,8 +355,8 @@ fn draw_date_scale(frame: &mut Frame, c: Point, s: f32, ink: Color) {
             label(
                 frame,
                 &d.to_string(),
-                polar(c, s * 0.66, a),
-                s * 0.20,
+                polar(c, s * 0.645, a),
+                s * 0.215,
                 fonts::DIAL_ROMAN,
                 ink,
             );
@@ -265,29 +364,65 @@ fn draw_date_scale(frame: &mut Frame, c: Point, s: f32, ink: Color) {
     }
 }
 
-/// Small window at the bottom of a subdial (month, leap year).
-fn sub_window(frame: &mut Frame, c: Point, s: f32, text: &str) {
-    let size = Size::new(s * 0.56, s * 0.22);
-    let center = Point::new(c.x, c.y + s * 0.67);
-    let tl = Point::new(center.x - size.width / 2.0, center.y - size.height / 2.0);
-    let pad = s * 0.03;
-    frame.fill_rectangle(
-        Point::new(tl.x - pad, tl.y - pad),
-        Size::new(size.width + 2.0 * pad, size.height + 2.0 * pad),
-        rgb(0xA9, 0xAC, 0xB0),
-    );
-    frame.fill_rectangle(tl, size, rgb(0xFC, 0xFC, 0xFA));
-    let shade: Fill = gradient::Linear::new(tl, Point::new(tl.x, tl.y + size.height * 0.4))
-        .add_stop(0.0, rgba(Color::BLACK, 0.22))
+fn window_geometry(c: Point, s: f32) -> (Point, Size) {
+    (
+        Point::new(c.x, c.y + s * 0.715),
+        Size::new(s * 0.63, s * 0.24),
+    )
+}
+
+fn inscriptions(cal: Calendar) -> [&'static str; 2] {
+    [
+        MONTHS[cal.month as usize - 1],
+        ["BISS.", "1", "2", "3"][cal.leap_cycle as usize],
+    ]
+}
+
+fn draw_window_text(frame: &mut Frame, c: Point, size: Size, text: &str) {
+    let tl = Point::new(c.x - size.width * 0.5, c.y - size.height * 0.5);
+    frame.fill_rectangle(tl, size, DATE_DISC_WHITE);
+    label(frame, text, c, size.height * 0.82, fonts::DIAL_ROMAN, INK);
+    let shade: Fill = gradient::Linear::new(tl, Point::new(tl.x, tl.y + size.height * 0.42))
+        .add_stop(0.0, rgba(Color::BLACK, 0.23))
         .add_stop(1.0, rgba(Color::BLACK, 0.0))
         .into();
-    frame.fill_rectangle(tl, Size::new(size.width, size.height * 0.4), shade);
-    let side: Fill = gradient::Linear::new(tl, Point::new(tl.x + size.width * 0.12, tl.y))
-        .add_stop(0.0, rgba(Color::BLACK, 0.16))
-        .add_stop(1.0, rgba(Color::BLACK, 0.0))
-        .into();
-    frame.fill_rectangle(tl, Size::new(size.width * 0.12, size.height), side);
-    label(frame, text, center, s * 0.17, fonts::DIAL_ROMAN, INK);
+    frame.fill_rectangle(tl, Size::new(size.width, size.height * 0.42), shade);
+}
+
+pub fn date_discs(size: Size, ctx: &Context) -> Vec<DateDisc> {
+    if ctx.calendar.day != 1 {
+        return Vec::new();
+    }
+    let Some(motion) = jump(ctx) else {
+        return Vec::new();
+    };
+    let g = ctx.design.geom(size);
+    let before = inscriptions(motion.from);
+    let after = inscriptions(ctx.calendar);
+    [-SUB_X, SUB_X]
+        .into_iter()
+        .enumerate()
+        .map(|(i, x)| {
+            let (center, size) = window_geometry(g.at(x, 0.0), g.dial * SUB_R);
+            DateDisc {
+                center,
+                size,
+                travel: Travel::Slide(Vector::new(0.0, size.height * 1.12)),
+                ground: DATE_DISC_WHITE,
+                figures: Figures::Serif {
+                    size: size.height * 0.82,
+                    color: INK,
+                },
+                texts: [before[i].into(), after[i].into(), String::new()],
+                offset: if before[i] == after[i] {
+                    0.0
+                } else {
+                    motion.progress.min(1.0) - 1.0
+                },
+                shade: 0.23,
+            }
+        })
+        .collect()
 }
 
 // ------------------------------------------------------------- moon phase
@@ -298,17 +433,17 @@ fn draw_moon_phase(frame: &mut Frame, g: &Geom, ctx: &Context) {
     let r = g.dial;
     let plaque = g.at(0.0, MOON_Y);
     let w = r * 0.19; // window radius
-    let m = r * 0.066; // moon radius
+    let m = r * 0.072; // moon radius
     let rm = w - m - r * 0.012; // moons' distance from the disc axis
     let hump = m * 1.06;
     let base = Point::new(plaque.x, plaque.y + r * 0.04);
 
-    // Flat plaque the window is cut into.
+    // Frosted plaque with a bright cut edge.
     frame.fill(&Path::circle(plaque, r * MOON_R), g.tint.of(SILVER_FLAT));
     recess_edge(frame, plaque, r * MOON_R, r, rgba(g.tint.ink(INK), 0.5));
 
     // The moon disc: deep blue lacquer, whatever the hour.
-    let (top, bottom) = (rgb(0x07, 0x0F, 0x3A), rgb(0x1F, 0x35, 0x86));
+    let (top, bottom) = (rgb(0x03, 0x07, 0x22), rgb(0x17, 0x31, 0x74));
     let window = Path::new(|b| {
         b.move_to(Point::new(base.x - w, base.y));
         b.arc(Arc {
@@ -321,6 +456,7 @@ fn draw_moon_phase(frame: &mut Frame, g: &Geom, ctx: &Context) {
     });
     let sky: Fill = gradient::Linear::new(Point::new(base.x, base.y - w), base)
         .add_stop(0.0, top)
+        .add_stop(0.60, rgb(0x0A, 0x18, 0x48))
         .add_stop(1.0, bottom)
         .into();
     frame.fill(&window, sky);
@@ -338,6 +474,15 @@ fn draw_moon_phase(frame: &mut Frame, g: &Geom, ctx: &Context) {
         seed ^= seed << 5;
         seed as f32 / u32::MAX as f32
     };
+    // Tiny flecks are fixed on the enamel and rotate with the stars.
+    for _ in 0..145 {
+        let p = polar(base, w * 0.96 * rand().sqrt(), theta + TAU * rand());
+        let sz = (0.001 + 0.0025 * rand()) * r;
+        let alpha = 0.28 + rand() * 0.42;
+        if p.y + sz < base.y {
+            frame.fill(&Path::circle(p, sz), rgba(rgb(0xFF, 0xD6, 0x8B), alpha));
+        }
+    }
     for _ in 0..34 {
         let (fr, a, size) = (0.22 + 0.72 * rand(), rand() * TAU, 0.35 + rand());
         // Keep clear of the two moons.
@@ -359,6 +504,15 @@ fn draw_moon_phase(frame: &mut Frame, g: &Geom, ctx: &Context) {
         }
     }
 
+    let sheen: Fill = gradient::Linear::new(
+        Point::new(base.x - w, base.y - w),
+        Point::new(base.x + w, base.y),
+    )
+    .add_stop(0.0, rgba(Color::WHITE, 0.0))
+    .add_stop(0.37, rgba(Color::WHITE, 0.105))
+    .add_stop(0.50, rgba(Color::WHITE, 0.0))
+    .into();
+    frame.fill(&window, sheen);
     // The disc turns below the dial, in the shadow of the aperture's edge:
     // deepest under the arc, and thrown down and right from each hump.
     for i in 0..7 {
@@ -403,6 +557,27 @@ fn draw_moon_phase(frame: &mut Frame, g: &Geom, ctx: &Context) {
         );
     }
 
+    // Brush the solid plaque only. Keep the cutout and lower lettering clean.
+    for _ in 0..360 {
+        let p = polar(plaque, r * MOON_R * 0.965 * rand().sqrt(), TAU * rand());
+        if (p.y > base.y || p.distance(base) > w + r * 0.007)
+            && (p.y - base.y - 0.12 * r).abs() > r * 0.022
+        {
+            let tone = if rand() < 0.5 {
+                Color::WHITE
+            } else {
+                Color::BLACK
+            };
+            frame.fill(&Path::circle(p, r * 0.0025), rgba(tone, 0.125));
+        }
+    }
+    polished_rim(
+        frame,
+        plaque,
+        r * MOON_R,
+        r * 0.010,
+        ctx.furniture_metal(WHITE_GOLD),
+    );
     let outline = Path::new(|b| {
         b.move_to(Point::new(base.x - w, base.y));
         b.arc(Arc {
@@ -478,9 +653,21 @@ fn draw_moon_phase(frame: &mut Frame, g: &Geom, ctx: &Context) {
 /// A moon of polished gold, slightly domed, its seas lightly engraved.
 fn draw_moon(frame: &mut Frame, at: Point, m: f32) {
     radial_disc(frame, at, m, rgb(0xB9, 0x82, 0x28), rgb(0xF6, 0xD9, 0x88));
-    for (dx, dy, s) in [(-0.3, -0.2, 0.18), (0.25, 0.15, 0.13), (0.05, 0.42, 0.10)] {
+    // Overlapping hollows and fine satellite craters break up the relief.
+    for (dx, dy, s) in [
+        (-0.38, -0.14, 0.24),
+        (-0.24, -0.30, 0.17),
+        (-0.54, 0.075, 0.12),
+        (0.24, -0.12, 0.155),
+        (0.38, 0.04, 0.15),
+        (0.61, -0.24, 0.065),
+        (-0.14, 0.54, 0.085),
+        (0.38, 0.44, 0.062),
+        (-0.34, 0.31, 0.045),
+        (0.14, -0.53, 0.10),
+    ] {
         let c = Point::new(at.x + m * dx, at.y + m * dy);
-        frame.fill(&Path::circle(c, m * s), rgba(rgb(0x8E, 0x60, 0x18), 0.38));
+        frame.fill(&Path::circle(c, m * s), rgba(rgb(0x8E, 0x60, 0x18), 0.27));
         // The lower lip of each engraved sea catches the light.
         frame.stroke(
             &Path::new(|b| {
@@ -551,7 +738,8 @@ fn draw_tourbillon_aperture(frame: &mut Frame, g: &Geom, case: Metal) {
     );
 
     // Perlage: overlapping circular graining.
-    let step = a * 0.16;
+    polished_rim(frame, t, a * 0.975, a * 0.045, case);
+    let step = a * 0.18;
     let n = (a / step) as i32 + 1;
     for iy in -n..=n {
         for ix in -n..=n {
@@ -559,13 +747,28 @@ fn draw_tourbillon_aperture(frame: &mut Frame, g: &Geom, case: Metal) {
                 t.x + ix as f32 * step + if iy % 2 == 0 { 0.0 } else { step / 2.0 },
                 t.y + iy as f32 * step * 0.87,
             );
-            if p.distance(t) + step * 0.55 < a * 0.92 {
-                frame.stroke(
-                    &Path::circle(p, step * 0.55),
-                    Stroke::default()
-                        .with_color(rgba(Color::WHITE, 0.06))
-                        .with_width(a * 0.012),
+            let rad = step * 0.68;
+            if p.distance(t) + rad < a * 0.93 {
+                let silver = rgb(0x84, 0x90, 0xA0);
+                let sweep = metal_fill(
+                    p,
+                    rad,
+                    [
+                        rgba(silver, 0.38),
+                        rgba(Color::BLACK, 0.13),
+                        rgba(silver, 0.17),
+                    ],
+                    (ix + iy) % 2 == 0,
                 );
+                frame.fill(&Path::circle(p, rad), sweep);
+                for frac in [0.56, 0.78, 1.0] {
+                    frame.stroke(
+                        &Path::circle(p, rad * frac),
+                        Stroke::default()
+                            .with_color(rgba(Color::WHITE, 0.07))
+                            .with_width(a * 0.006),
+                    );
+                }
             }
         }
     }
@@ -593,18 +796,81 @@ fn draw_tourbillon_aperture(frame: &mut Frame, g: &Geom, case: Metal) {
     inner_shadow(frame, t, a * 0.93, a * 0.03, 0.35);
 }
 
+/// The dark seat shows through the ruby. The lower facet returns red
+/// light opposite the white reflection on the rounded upper surface.
+fn jewel(frame: &mut Frame, p: Point, rad: f32) {
+    frame.fill(
+        &Path::circle(p, rad),
+        metal_fill(
+            p,
+            rad,
+            [
+                rgb(0x49, 0x03, 0x29),
+                rgba(RUBY, 0.92),
+                rgb(0xFF, 0x59, 0x77),
+            ],
+            false,
+        ),
+    );
+    frame.fill(
+        &Path::circle(p, rad * 0.43),
+        rgba(rgb(0x58, 0x02, 0x23), 0.7),
+    );
+    frame.fill(
+        &Path::circle(p + Vector::new(-rad * 0.32, -rad * 0.38), rad * 0.24),
+        rgba(Color::WHITE, 0.9),
+    );
+    frame.fill(
+        &Path::circle(p + Vector::new(rad * 0.24, rad * 0.61), rad * 0.13),
+        rgba(Color::WHITE, 0.54),
+    );
+}
+
+fn screw(frame: &mut Frame, p: Point, rad: f32, angle: f32, metal: Metal) {
+    frame.fill(&Path::circle(p, rad * 1.13), metal.dark);
+    frame.fill(
+        &Path::circle(p, rad),
+        metal_fill(p, rad, [metal.light, metal.mid, metal.dark], false),
+    );
+    let slot = Path::line(polar(p, rad * 0.8, angle), polar(p, rad * 0.8, angle + PI));
+    frame.stroke(
+        &slot,
+        Stroke::default()
+            .with_color(metal.light)
+            .with_width(rad * 0.38),
+    );
+    frame.with_save(|f| {
+        f.translate(Vector::new(-rad * 0.055, -rad * 0.09));
+        f.stroke(
+            &slot,
+            Stroke::default()
+                .with_color(rgba(Color::BLACK, 0.82))
+                .with_width(rad * 0.29),
+        );
+    });
+}
+
 /// The moving tourbillon: escapement, balance, hairspring and cage.
-fn draw_tourbillon(frame: &mut Frame, t: Point, a: f32, tb: &Tourbillon, blur: &[f32]) {
+fn draw_tourbillon(
+    frame: &mut Frame,
+    t: Point,
+    a: f32,
+    tb: &Tourbillon,
+    blur: &[f32],
+    lighting: Lighting,
+) {
     let cage = tb.cage as f32;
     // Where a part `height` (in aperture radii) above the plate throws its
     // shadow, lit from the top left.
     let shadow = |p: Point, height: f32| Point::new(p.x + a * height * 0.55, p.y + a * height);
-    let jewel = |frame: &mut Frame, p: Point, rad: f32| {
-        frame.fill(&Path::circle(p, rad), RUBY);
-        frame.fill(
-            &Path::circle(Point::new(p.x - rad * 0.3, p.y - rad * 0.35), rad * 0.30),
-            rgba(Color::WHITE, 0.75),
-        );
+    let arm = |ang: f32, side: f32| {
+        Path::new(|b| {
+            b.move_to(polar(t, a * 0.12, ang + side * 0.35));
+            b.quadratic_curve_to(
+                polar(t, a * 0.45, ang + side * 0.42),
+                polar(t, a * 0.85, ang + side * 0.031),
+            );
+        })
     };
 
     // Shadows of the balance and of the cage on the plate beneath.
@@ -620,24 +886,20 @@ fn draw_tourbillon(frame: &mut Frame, t: Point, a: f32, tb: &Tourbillon, blur: &
             .with_color(rgba(Color::BLACK, 0.26))
             .with_width(a * 0.07),
     );
-    for k in 0..3 {
-        let ang = cage + k as f32 * TAU / 3.0;
-        for side in [-1.0f32, 1.0] {
-            frame.stroke(
-                &Path::new(|b| {
-                    b.move_to(shadow(polar(t, a * 0.12, ang + side * 0.35), 0.07));
-                    b.quadratic_curve_to(
-                        shadow(polar(t, a * 0.45, ang + side * 0.42), 0.07),
-                        shadow(polar(t, a * 0.86, ang + side * 0.07), 0.07),
-                    );
-                }),
-                Stroke::default()
-                    .with_color(rgba(Color::BLACK, 0.22))
-                    .with_width(a * 0.05)
-                    .with_line_cap(iced::widget::canvas::LineCap::Round),
-            );
+    frame.with_save(|f| {
+        f.translate(shadow(t, 0.07) - t);
+        for k in 0..3 {
+            let ang = cage + k as f32 * TAU / 3.0;
+            for side in [-1.0, 1.0] {
+                f.stroke(
+                    &arm(ang, side),
+                    Stroke::default()
+                        .with_color(rgba(Color::BLACK, 0.30))
+                        .with_width(a * 0.053),
+                );
+            }
         }
-    }
+    });
 
     // Escape wheel, opposite the seconds arm.
     let esc_center = polar(t, a * 0.64, cage + PI);
@@ -658,23 +920,64 @@ fn draw_tourbillon(frame: &mut Frame, t: Point, a: f32, tb: &Tourbillon, blur: &
             b.line_to(back);
         }
         b.close();
+        b.circle(esc_center, a * 0.082);
     });
-    frame.fill(&wheel, GOLD);
+    frame.with_save(|f| {
+        f.translate(shadow(t, 0.027) - t);
+        f.fill(
+            &wheel,
+            Fill {
+                rule: iced::widget::canvas::fill::Rule::EvenOdd,
+                ..Fill::from(rgba(Color::BLACK, 0.35))
+            },
+        );
+    });
+    // Leave open sectors between five spokes. The pinion and the
+    // fixed wheel behind the escapement show through the gaps.
+    let gold_fill = metal_fill(
+        esc_center,
+        a * 0.15,
+        [YELLOW_GOLD.light, GOLD, GOLD_DARK],
+        false,
+    );
+    frame.fill(
+        &wheel,
+        Fill {
+            rule: iced::widget::canvas::fill::Rule::EvenOdd,
+            ..gold_fill
+        },
+    );
     frame.stroke(
         &wheel,
         Stroke::default()
             .with_color(GOLD_DARK)
-            .with_width(a * 0.008),
+            .with_width(a * 0.006),
     );
-    // Lightened between hub and rim, as a real one is to save inertia.
     for i in 0..5 {
         let phi = esc_rot + i as f32 * TAU / 5.0 + 0.3;
-        frame.fill(
-            &Path::circle(polar(esc_center, a * 0.068, phi), a * 0.019),
-            rgba(Color::BLACK, 0.45),
+        frame.stroke(
+            &Path::line(esc_center, polar(esc_center, a * 0.089, phi)),
+            Stroke::default().with_color(GOLD).with_width(a * 0.020),
         );
     }
-    frame.fill(&Path::circle(esc_center, a * 0.035), STEEL);
+    for i in 0..6 {
+        let phi = esc_rot + i as f32 * TAU / 6.0;
+        frame.stroke(
+            &Path::line(esc_center, polar(esc_center, a * 0.048, phi)),
+            Stroke::default()
+                .with_color(STEEL_DARK)
+                .with_width(a * 0.018),
+        );
+    }
+    frame.fill(
+        &Path::circle(esc_center, a * 0.035),
+        metal_fill(
+            esc_center,
+            a * 0.035,
+            [Color::WHITE, STEEL, STEEL_DARK],
+            false,
+        ),
+    );
     jewel(frame, esc_center, a * 0.016);
 
     // Pallet fork, snapping between its banking pins.
@@ -702,25 +1005,35 @@ fn draw_tourbillon(frame: &mut Frame, t: Point, a: f32, tb: &Tourbillon, blur: &
     }
 
     // Balance: motion-blurred by drawing a few sub-frame positions.
+    polished_rim(frame, t, a * 0.48, a * 0.059, YELLOW_GOLD);
     let n = blur.len().max(1) as f32;
     for (k, rel) in blur.iter().enumerate() {
         let beta = cage + rel;
         let alpha = if k + 1 == blur.len() { 1.0 } else { 0.9 / n };
-        let gold = rgba(GOLD, alpha);
-        frame.stroke(
-            &Path::circle(t, a * 0.48),
-            Stroke::default().with_color(gold).with_width(a * 0.055),
-        );
         for s in 0..3 {
             let ang = beta + s as f32 * TAU / 3.0;
             frame.stroke(
                 &Path::line(polar(t, a * 0.06, ang), polar(t, a * 0.47, ang)),
-                Stroke::default().with_color(gold).with_width(a * 0.035),
+                Stroke::default()
+                    .with_color(rgba(
+                        lerp(
+                            GOLD_DARK,
+                            YELLOW_GOLD.light,
+                            0.35 + lighting.glint(ang) * 0.65,
+                        ),
+                        alpha,
+                    ))
+                    .with_width(a * 0.035),
             );
         }
         for s in 0..8 {
-            let p = polar(t, a * 0.535, beta + s as f32 * TAU / 8.0 + 0.2);
-            frame.fill(&Path::circle(p, a * 0.026), rgba(GOLD_DARK, alpha));
+            let angle = beta + s as f32 * TAU / 8.0 + 0.2;
+            let p = polar(t, a * 0.523, angle);
+            if alpha == 1.0 && a > 34.0 {
+                screw(frame, p, a * 0.027, angle + 0.32, YELLOW_GOLD);
+            } else {
+                frame.fill(&Path::circle(p, a * 0.026), rgba(GOLD_DARK, alpha));
+            }
         }
     }
     // The rim is turned and polished: bright where its bevel faces the
@@ -765,89 +1078,86 @@ fn draw_tourbillon(frame: &mut Frame, t: Point, a: f32, tb: &Tourbillon, blur: &
     });
     frame.stroke(
         &spring,
-        Stroke::default()
-            .with_color(rgb(0x3D, 0x55, 0xB0))
-            .with_width(a * 0.009),
+        Stroke {
+            style: metal_fill(t, a * 0.37, [BLUED_DARK, BLUED_LIGHT, BLUED], false).style,
+            width: a * 0.0078,
+            ..Stroke::default()
+        },
     );
 
-    // Cage: ring and three lyre arms over the balance.
-    frame.stroke(
-        &Path::circle(t, a * 0.86),
-        Stroke::default().with_color(STEEL).with_width(a * 0.06),
-    );
-    frame.stroke(
-        &Path::circle(t, a * 0.84),
-        Stroke::default()
-            .with_color(rgba(Color::WHITE, 0.6))
-            .with_width(a * 0.012),
-    );
-    // Each arm is an open lyre: two slender polished bars bowing apart.
+    // The cage stands just above the balance and casts a second,
+    // shorter shadow across the hairspring and the spokes.
+    polished_rim(frame, t, a * 0.86, a * 0.06, PLATINUM);
     for k in 0..3 {
         let ang = cage + k as f32 * TAU / 3.0;
-        for side in [-1.0f32, 1.0] {
-            let bar = Path::new(|b| {
-                b.move_to(polar(t, a * 0.12, ang + side * 0.35));
-                b.quadratic_curve_to(
-                    polar(t, a * 0.45, ang + side * 0.42),
-                    polar(t, a * 0.86, ang + side * 0.07),
-                );
+        for side in [-1.0, 1.0] {
+            let bar = arm(ang, side);
+            let light = lighting.glint(ang + side * PI / 2.0);
+            let stroke = |w, col| {
+                Stroke::default()
+                    .with_color(col)
+                    .with_width(a * w)
+                    .with_line_cap(iced::widget::canvas::LineCap::Round)
+            };
+            frame.with_save(|f| {
+                f.translate(shadow(t, 0.026) - t);
+                f.stroke(&bar, stroke(0.047, rgba(Color::BLACK, 0.39)));
             });
+            frame.stroke(&bar, stroke(0.048, lerp(STEEL_DARK, Color::WHITE, light)));
             frame.stroke(
                 &bar,
-                Stroke::default()
-                    .with_color(STEEL_DARK)
-                    .with_width(a * 0.045)
-                    .with_line_cap(iced::widget::canvas::LineCap::Round),
+                Stroke {
+                    style: metal_fill(
+                        t,
+                        a * 0.85,
+                        [rgb(0xF3, 0xF5, 0xFB), STEEL, STEEL_DARK],
+                        false,
+                    )
+                    .style,
+                    ..stroke(0.031, STEEL)
+                },
             );
-            frame.stroke(
-                &bar,
-                Stroke::default()
-                    .with_color(STEEL)
-                    .with_width(a * 0.028)
-                    .with_line_cap(iced::widget::canvas::LineCap::Round),
-            );
+            frame.with_save(|f| {
+                f.translate(Vector::new(-0.008 * a, -0.010 * a));
+                f.stroke(&bar, stroke(0.008, rgba(Color::WHITE, 0.52 + 0.47 * light)));
+            });
         }
-    }
-    // Blued screws hold the arms to the ring, slots turned with the cage.
-    for k in 0..3 {
-        let ang = cage + k as f32 * TAU / 3.0 + TAU / 6.0;
-        let p = polar(t, a * 0.86, ang);
-        frame.fill(&Path::circle(p, a * 0.030), BLUED);
+        // Centre each screw on the foot joining the two bars.
+        let p = polar(t, a * 0.854, ang);
         frame.fill(
-            &Path::circle(Point::new(p.x - a * 0.008, p.y - a * 0.010), a * 0.011),
-            rgba(BLUED_LIGHT, 0.9),
+            &Path::circle(p, a * 0.059),
+            metal_fill(p, a * 0.059, [Color::WHITE, STEEL, STEEL_DARK], false),
         );
-        frame.stroke(
-            &Path::line(
-                polar(p, a * 0.024, ang + 0.7),
-                polar(p, a * 0.024, ang + 0.7 + PI),
-            ),
-            Stroke::default()
-                .with_color(rgba(Color::BLACK, 0.7))
-                .with_width(a * 0.008),
-        );
+        screw(frame, p, a * 0.038, ang + 0.7, BLUED_STEEL);
     }
     // Seconds pointer on the cage.
     frame.stroke(
-        &Path::line(polar(t, a * 0.86, cage), polar(t, a * 1.06, cage)),
+        &Path::line(polar(t, a * 0.90, cage), polar(t, a * 1.06, cage)),
         Stroke::default()
             .with_color(BLUED)
             .with_width(a * 0.035)
             .with_line_cap(iced::widget::canvas::LineCap::Round),
     );
     // Hub with the balance jewel in a gold chaton.
-    frame.fill(&Path::circle(t, a * 0.13), STEEL);
-    frame.fill(&Path::circle(t, a * 0.075), GOLD);
+    frame.fill(
+        &Path::circle(t, a * 0.13),
+        metal_fill(t, a * 0.13, [Color::WHITE, STEEL, STEEL_DARK], false),
+    );
+    polished_rim(frame, t, a * 0.118, a * 0.024, PLATINUM);
+    polished_rim(frame, t, a * 0.064, a * 0.045, YELLOW_GOLD);
     jewel(frame, t, a * 0.045);
 }
 
 // ================================================================= moving
 
 pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
-    let (blued, glint) = (ctx.hand_color(BLUED), ctx.hand_glint());
-    let g = Geom::new(frame.size());
+    let blued = ctx.hand_color(BLUED);
+    let g = ctx.design.geom(frame.size());
     let r = g.dial;
 
+    if jump_active(ctx) {
+        draw_calendar_hands(frame, &g, ctx, jump(ctx));
+    }
     draw_mechanism(frame, ctx, g.at(0.0, TOURB_Y), r * TOURB_R);
 
     let a = &ctx.angles;
@@ -860,7 +1170,7 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         0.010,
         a.hour as f32,
         blued,
-        |f, c, lit| hour.draw(f, c, lit.then_some(glint)),
+        |f, c, lit| hour.draw(f, c, lit.then(|| ctx.pomme_glint(a.hour))),
     );
     with_shadow(
         frame,
@@ -870,10 +1180,14 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         0.016,
         a.minute as f32,
         blued,
-        |f, c, lit| minute.draw(f, c, lit.then_some(glint)),
+        |f, c, lit| minute.draw(f, c, lit.then(|| ctx.pomme_glint(a.minute))),
     );
-    ctx.hand_cap(frame, g.c, r * 0.036);
-    draw_glare(frame, &g);
+    ctx.hand_cap(frame, g.c, r * 0.038);
+    polished_rim(frame, g.c, r * 0.030, r * 0.010, WHITE_GOLD);
+    jewel(frame, g.c, r * 0.016);
+    if !ctx.traced {
+        draw_sapphire(frame, &g);
+    }
 }
 
 fn draw_mechanism(frame: &mut Frame, ctx: &Context, center: Point, radius: f32) {
@@ -888,6 +1202,7 @@ fn draw_mechanism(frame: &mut Frame, ctx: &Context, center: Point, radius: f32) 
         radius,
         &crate::complications::tourbillon(ctx.reading.seconds, ctx.escapement),
         &balance_blur,
+        ctx.lighting(),
     );
 }
 
@@ -928,6 +1243,8 @@ pub fn ground(ctx: &Context) -> Ground {
         case: ctx.case_metal(WHITE_GOLD),
         edge: tint.of(SILVER_EDGE),
         centre: tint.of(SILVER_MID),
-        shape: Shape::Round,
+        shape: Shape::Engraved {
+            radius: GUILLOCHE_R,
+        },
     }
 }

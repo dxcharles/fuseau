@@ -17,6 +17,7 @@ use crate::complications::{self, Calendar};
 use crate::geo::{self, City, Hit};
 use crate::movement::{Escapement, hand_angles};
 use crate::settings::{MIN_OPACITY, Settings, WatchConfig, WatchSize};
+use crate::solar::{Daylight, Site};
 use crate::time::{Reading, SmoothClock};
 use crate::ui::face::{CaseMetal, Context, DialColor, FaceKind, Finish, Metal, WatchFace};
 use crate::ui::fonts;
@@ -128,6 +129,8 @@ struct Watch {
     subsurface: f32,
     /// South of the equator the moon waxes from the left.
     southern: bool,
+    site: Option<Site>,
+    daylight: std::cell::OnceCell<Option<Daylight>>,
     reading: Reading,
     /// Static dial geometry; cleared when what it shows changes.
     dial: canvas::Cache,
@@ -135,12 +138,24 @@ struct Watch {
 }
 
 impl Watch {
+    // Resolve this once per city and civil date, even with the editor
+    // and a custom colour preview rendering the same watch.
+    fn solar_day(&self) -> Option<&Daylight> {
+        if self.face != FaceKind::Astronomique {
+            return None;
+        }
+        let site = self.site?;
+        self.daylight
+            .get_or_init(|| Daylight::on(self.reading.date, &self.tz, site))
+            .as_ref()
+    }
+
     fn new(
         id: Option<u64>,
         title: String,
         tz: TimeZone,
         face: FaceKind,
-        southern: bool,
+        city: Option<&City>,
         now: Timestamp,
         local: &TimeZone,
     ) -> Self {
@@ -157,7 +172,9 @@ impl Watch {
             date: false,
             matte: 0.0,
             subsurface: 0.0,
-            southern,
+            southern: city.is_some_and(|city| city.lat < 0.0),
+            site: city.and_then(Site::from_city),
+            daylight: std::cell::OnceCell::new(),
             reading,
             dial: canvas::Cache::new(),
             dial_key: u64::MAX,
@@ -349,7 +366,6 @@ pub enum Message {
     SetSize(WatchSize),
     /// The window has opened: find out whether it can be see-through.
     WindowOpened(window::Id),
-    WindowResized(window::Id),
     SeeThrough(bool),
     /// Background opacity while the slider is dragged…
     SetOpacity(f32),
@@ -359,6 +375,8 @@ pub enum Message {
     SetSubsurface(f32),
     /// How matte the cases are while the slider is dragged…
     SetMatte(f32),
+    /// Extra diffusion for the ray-traced environment while dragged…
+    SetLightingSoftness(f32),
     /// One watch's own levels (None: the home watch) while dragged…
     SetWatchMatte(Option<u64>, f32),
     SetWatchSubsurface(Option<u64>, f32),
@@ -377,6 +395,7 @@ pub enum Message {
     /// Show every setting in the menu row, or only the gear.
     SetFullMenu(bool),
     SetHoverMenu(bool),
+    SetWindingCrowns(bool),
     /// A dropdown in the menu row opened or closed.
     MenuDropdown(bool),
     /// Left button pressed anywhere (followed while the menu hides itself).
@@ -456,7 +475,6 @@ impl App {
             .as_deref()
             .and_then(FaceKind::from_id)
             .unwrap_or_else(|| Self::global_face(settings));
-        let southern = settings.home.as_ref().is_some_and(|c| c.lat < 0.0);
         let system = local_tz.iana_name();
         let (title, tz) = match &settings.home {
             Some(city) if Some(city.tz.as_str()) == system => {
@@ -482,7 +500,7 @@ impl App {
             date: settings.home_date,
             matte: level(settings.home_matte.unwrap_or(settings.matte)),
             subsurface: level(settings.home_subsurface.unwrap_or(settings.subsurface)),
-            ..Watch::new(None, title, tz, face, southern, now, local_tz)
+            ..Watch::new(None, title, tz, face, settings.home.as_ref(), now, local_tz)
         }
     }
 
@@ -558,7 +576,7 @@ impl App {
                         title,
                         tz,
                         face,
-                        w.city.lat < 0.0,
+                        Some(&w.city),
                         self.now,
                         &self.local_tz,
                     )
@@ -652,8 +670,14 @@ impl App {
     /// None while the faces draw their own cases and dials.
     fn traced_scene(&self, w: &Watch) -> Option<traced::Scene> {
         self.ray_traced().then(|| {
-            let ground = w.face.ground(&self.context(w));
-            traced::Scene::new(w.id, ground, w.subsurface, self.room())
+            let ctx = self.context(w);
+            traced::Scene::new(
+                w.id,
+                w.face.ground(&ctx),
+                ctx.design,
+                w.subsurface,
+                ctx.lighting(),
+            )
         })
     }
 
@@ -721,11 +745,13 @@ impl App {
             message,
             Message::SetTheme(_)
                 | Message::SetRoom(_)
+                | Message::SetLightingSoftness(_)
                 | Message::SetSize(_)
                 | Message::SetRayTraced(_)
                 | Message::SetOpacity(_)
                 | Message::SetFullMenu(_)
                 | Message::SetHoverMenu(_)
+                | Message::SetWindingCrowns(_)
         ) && matches!(
             self.toast.as_ref().and_then(|t| t.undo.as_ref()),
             Some(Undo::Settings(_))
@@ -748,7 +774,11 @@ impl App {
                 let today = local_date(self.now, &self.local_tz);
                 self.moon_age = complications::moon_age_days(self.now);
                 for w in std::iter::once(&mut self.home).chain(&mut self.watches) {
-                    w.reading = Reading::new(self.now, &w.tz, today);
+                    let reading = Reading::new(self.now, &w.tz, today);
+                    if reading.date != w.reading.date {
+                        w.daylight.take();
+                    }
+                    w.reading = reading;
                     let key = w.face.dial_key(&w.reading, self.moon_age, w.southern);
                     if w.dial_key != key {
                         w.dial_key = key;
@@ -1130,17 +1160,13 @@ impl App {
             Message::WindowOpened(id) => {
                 return window::run(id, |window| {
                     let yes = crate::transparency::supported(window);
-                    if yes {
-                        crate::transparency::clear_backing(window);
+                    #[cfg(windows)]
+                    if crate::transparency::gpu() {
+                        crate::transparency::windows::install(window, yes);
                     }
                     yes
                 })
                 .map(Message::SeeThrough);
-            }
-            Message::WindowResized(id) => {
-                if self.see_through {
-                    return window::run(id, crate::transparency::clear_backing).discard();
-                }
             }
             Message::SeeThrough(yes) => self.see_through = yes,
             Message::SetOpacity(opacity) => self.settings.opacity = opacity,
@@ -1216,8 +1242,16 @@ impl App {
                 self.settings_open = !self.settings_open;
                 self.reveal.dropdown(false, self.last_frame);
             }
-            Message::SetRayTraced(on) => {
-                self.settings.ray_traced = on;
+            Message::SetRayTraced(on) | Message::SetWindingCrowns(on) => {
+                if matches!(message, Message::SetRayTraced(_)) {
+                    self.settings.ray_traced = on;
+                } else {
+                    self.settings.winding_crowns = on;
+                }
+                self.preview.clear();
+                if let Some(picker) = &self.case_picker {
+                    picker.dial.clear();
+                }
                 self.persist();
                 // Each cached dial holds, or leaves out, its own case.
                 for w in std::iter::once(&self.home).chain(&self.watches) {
@@ -1239,6 +1273,7 @@ impl App {
                 self.settings.room = room.id().into();
                 self.persist();
             }
+            Message::SetLightingSoftness(to) => self.settings.lighting_softness = level(to),
             Message::SetAutoHide(on) => {
                 self.settings.auto_hide = on;
                 self.reveal = menu_bar::Reveal::new(self.last_frame);
@@ -1310,7 +1345,6 @@ impl App {
     pub fn subscription(&self) -> Subscription<Message> {
         Subscription::batch([
             window::open_events().map(Message::WindowOpened),
-            window::resize_events().map(|(id, _)| Message::WindowResized(id)),
             event::listen_with(on_event),
             if self.settings.auto_hide {
                 event::listen_with(menu_bar::on_pointer)
@@ -1406,7 +1440,14 @@ impl App {
         let (dial, scene) = if let Some(picker) = picker {
             picker.try_on(&mut ctx);
             let scene = ctx.traced.then(|| {
-                traced::Scene::new(w.id, w.face.ground(&ctx), w.subsurface, self.room()).preview()
+                traced::Scene::new(
+                    w.id,
+                    w.face.ground(&ctx),
+                    ctx.design,
+                    w.subsurface,
+                    ctx.lighting(),
+                )
+                .preview()
             });
             (&picker.dial, scene)
         } else {
@@ -1433,7 +1474,12 @@ impl App {
         .height(size);
         // Ray-traced, the case and the dial's ground lie beneath the canvas.
         match scene {
-            Some(scene) => stack![shader(scene).width(size).height(size), face].into(),
+            Some(scene) => stack![
+                shader(scene).width(size).height(size),
+                face,
+                shader(scene.crystal()).width(size).height(size)
+            ]
+            .into(),
             None => face.into(),
         }
     }
@@ -1612,6 +1658,7 @@ impl App {
         let r = &w.reading;
         let esc = &self.escapement;
         Context {
+            design: w.face.design(self.settings.winding_crowns),
             case: w.case.metal(),
             hands: w.hands,
             lettering: w.lettering,
@@ -1619,12 +1666,18 @@ impl App {
             matte: w.matte,
             subsurface: w.subsurface,
             traced: self.ray_traced(),
+            lighting: traced::Lighting {
+                room: self.room(),
+                softness: level(self.settings.lighting_softness),
+            },
             date: w.date,
+            now: self.now,
             reading: r,
             angles: hand_angles(r.hour, r.minute, r.seconds, esc),
             calendar: Calendar::new(r.date),
             moon_age: self.moon_age,
             southern: w.southern,
+            daylight: w.solar_day(),
             escapement: esc,
         }
     }

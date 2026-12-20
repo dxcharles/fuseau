@@ -4,13 +4,33 @@ A mechanical world clock for Windows, macOS and Linux, written in Rust with iced
 
 Fuseau is a personal homage to *haute horlogerie*.
 
-I **vibe-coded Fuseau with Claude** as a personal experiment in AI-generated software. I described how the watches should look and move, and Claude wrote the original code. I later used OpenAI Codex to review the code, fix bugs, build the case color picker and update the documentation.
+I **vibe-coded Fuseau with Claude and OpenAI Codex** as a personal experiment in AI-generated software. I described how the watches should look and move. Claude wrote the original code. OpenAI Codex contributed to the controls, rendering, complications, tests and documentation. See [Contributors](CONTRIBUTORS.md).
 
 **Project status** — I may update Fuseau occasionally, but I’m not developing it actively. Feel free to fork it and modify it on your own.
 
 ![Ten Fuseau watches showing local times from Seattle to Sydney](docs/gallery.png)
 
+## Astronomique
+
+Click a watch and choose **Astronomique** under **Watch face**. The hands tell local time on the inner twelve-hour dial. On the outer scale, the gold sun moves clockwise from midnight at the bottom, through noon at the top, and back. The champagne arc spans daylight, and blue marks the night. The two small gold pointers mark sunrise and sunset where the colors meet. Read their tips against the 24-hour scale. Each small division represents 15 minutes.
+
+![Astronomique at the same instant in Seattle, Chennai and Sydney, showing three different daylight arcs](docs/astronomique.png)
+
+The silver moon at twelve shows the current phase, mirrored in the southern hemisphere. A small gold bead marks progress through the lunar cycle.
+
+The subdial at six shows the **equation of time**, the difference between apparent and mean solar time. Each tick is one minute. Gold means the Sun is ahead and blue means it is behind. The scale runs from −15 to +17 minutes. A reading of +5 means a sundial would show 12:05 at local mean solar noon. All cities share this reading at a given instant. On small watches the subdial keeps just the end numerals, zero and the minute marks.
+
+Open the editor to read local sunrise and sunset to the minute, daylight duration, moon illumination and the signed solar offset. A dash means an event does not occur that day. For midnight sun and polar night the whole ring takes the corresponding color.
+
+Fuseau computes the solar offset offline from the [US Naval Observatory solar coordinates](https://aa.usno.navy.mil/faq/sun_approx). Sunrise and sunset also use the selected city's coordinates, date, time zone and a [standard horizon](https://gml.noaa.gov/grad/solcalc/calcdetails.html). Local terrain and weather can shift observed times. If only a time zone is known, a diamond tracks the hour and the equation of time still works. Use **Change city** to select a named city and enable the daylight arc and event pointers.
+
 ## Inside the Grande Complication
+
+The silver dial pairs a circular-brushed hour ring with a *grain d'orge* centre. The engraved pattern comes from two sets of crossing waves. Above it, a gold moon turns against a midnight-blue sky.
+
+![Grande Complication rendered in Studio light with silver and burgundy on the left and Midnight Blue and gold on the right](docs/grande.png)
+
+At local midnight the two calendar hands advance and settle. On Monday the weekday hand sweeps back to the start of its scale. On the first of each month the date hand returns from the last day of the previous month, including February 29 in leap years. The month and leap-year windows turn when their readings change.
 
 The opening at six o’clock shows a flying tourbillon. In the enlarged view, follow the gold balance as it swings four times a second. The cage carrying it makes one revolution a minute.
 
@@ -65,7 +85,9 @@ The first build downloads dependencies. City search and timekeeping run offline.
 
 - Click the gear or press **Ctrl+,** or **⌘,** for shared settings. **Face**, **Case**, **Case roughness** and **Dial softness** each replace the corresponding choice on every watch. **Mixed** indicates differing values. **Undo** restores the previous choices for that setting. **Reset shared settings** leaves your collection and individual customizations intact.
 - In the shared **Case** picker, the first watch previews the color. **Apply to all** replaces every watch's case, including individual overrides. **Undo** restores the previous cases.
-- Increase **Case roughness** to go from polished to matte. **Dial softness** simulates light scattering beneath the surface. With GPU rendering, turn on **Ray-traced lighting** and use **Environment** to select the studio or one of five photographed rooms reflected in the metal.
+- Under **Window**, turn on **Winding crowns** to show a crown at three o’clock on all eleven watches. This is off by default. Round cases scale down to fit the crown inside each tile. Octogone’s hexagonal crown fits against the flat side of the case without changing the dial size.
+- Increase **Case roughness** to go from polished to matte. **Dial softness** simulates light scattering beneath the surface. All eleven watches have a simulated sapphire crystal with a subtle blue-violet edge. With GPU rendering, turn on **Ray-traced lighting** and use **Environment** to choose the studio or one of five photographed rooms. The room appears in the case and crystal and lights the engraved Grande dial, its cage and the open-tipped hands on Grande, Émail and Guilloché. Software rendering uses fixed studio lighting.
+- Under **Environment**, drag **Soften lighting** to broaden reflections and soften shadows across the collection. The default is **50%**. At 0% each room keeps its own lighting, including Cyclorama’s diffused strip light. The slider updates live and saves one value for all rooms when you release it. Each watch keeps its own finish. [Compare Émail in Cyclorama at 0%, 50% and 100%](docs/soften-lighting.png).
 - Choose from three sizes and six themes. Opacity is available on supported renderers. **Full menu bar** puts the shared controls along the top of windows at least 1320 pixels wide, with the roughness, softness and opacity sliders on a second line until there is room for one. You can always find them under the gear.
 - Turn on **Auto-hide menu** in the settings to leave only the watches. Move the pointer to the top edge of the window to bring the menu back.
 
@@ -73,20 +95,27 @@ The first build downloads dependencies. City search and timekeeping run offline.
 
 ![Émail, Guilloché and Grande Complication in the Ivory theme](docs/detail.png)
 
-| Face | Details |
-| --- | --- |
-| Émail | Enamel dial, blued hands and date window |
-| Guilloché | Engine-turned centre, Roman numerals, small seconds and an optional date |
-| Grande Complication | Perpetual calendar, moon phase and one-minute tourbillon |
-| Nuit | Starry blue dial and leaf hands |
-| Quantième | Oversized date and simulated power reserve |
-| Bauhaus | Fine numerals and small seconds |
-| Octogone | Eight-sided bezel and textured blue dial |
-| Opaline | Applied markers and faceted gold hands |
-| Aviateur | Luminous numerals, date and an eight-day reserve |
-| Plongeur | Minute bezel and luminous markers |
+| Face | Dial | Case |
+| --- | --- | --- |
+| Émail | Enamel, blued hands and a date window | Two rounded polished steps |
+| Guilloché | Engine-turned centre, Roman numerals, small seconds and optional date | Slim polished bezel and a fine coin edge |
+| Grande Complication | Retrograde perpetual calendar, moon and one-minute tourbillon | Double-stepped bezel and a satin shoulder |
+| Astronomique | Daylight ring, sunrise and sunset pointers, moon and equation of time | Concave bezel and polished rims |
+| Nuit | Starry blue dial and leaf hands | Slim white-gold rim with a concave inner face |
+| Quantième | Oversized date and simulated power reserve | Brushed middle case with sharply polished bevels |
+| Bauhaus | Fine numerals and small seconds | Narrow flat steel rim |
+| Octogone | Textured blue dial | Brushed octagonal bezel, polished chamfers and optional hexagonal crown |
+| Opaline | Applied markers and faceted gold hands | Gently convex polished bezel |
+| Aviateur | Luminous numerals, date and an eight-day reserve | Satin steel, smooth polished bevel and optional fluted conical crown |
+| Plongeur | Minute bezel and luminous markers | Dark ceramic insert, 40 shallow scallops and optional guarded crown |
 
-All ten faces support custom cases, hands and lettering. Nine offer alternate dial colors, including any custom one. Nuit keeps its starry dial.
+![Optional winding crowns on Émail, Aviateur, Plongeur and Octogone](docs/crowns.png)
+
+![Plongeur in steel and Guilloché in platinum under Cyclorama lighting](docs/cyclorama.png)
+
+On Plongeur, the outer grip sits beyond a thin polished rim. The 60-minute scale is engraved on the ceramic insert. Guilloché carries its finer coin edge on the side of the case, leaving a smooth frame around the dial.
+
+All eleven faces support custom cases, hands and lettering. Ten offer alternate dial colors, including any custom one. Nuit keeps its starry dial.
 
 ![Opaline with a salmon dial, Guilloché in black with rose-gold hands and a date, and Bauhaus in champagne](docs/dials.png)
 
@@ -100,7 +129,7 @@ Preferences live in `settings.ron` in the platform configuration directory. If F
 | macOS | `~/Library/Application Support/Fuseau` |
 | Linux | `$XDG_CONFIG_HOME/fuseau` or `~/.config/fuseau` |
 
-The moon phase and power reserves are simulations. The reserves are wound by hand at 08:00, the Aviateur only once its eight days have run out. Date discs creep through the late evening and snap over at midnight; the Quantième’s outsize date jumps in an instant. Its tens window is empty before the 10th, and after a month shorter than 31 days it steps through the missing days in the first seconds after midnight. Daytime runs from 06:00 to 18:00 local time. Changes to the system zone are checked about once a minute while running. Graphics support varies by driver and compositor. Try `ICED_BACKEND=tiny-skia` for software rendering. It uses a solid background.
+The moon phase and power reserves are simulations. The reserves are wound by hand at 08:00, the Aviateur only once its eight days have run out. Date discs creep through the late evening and snap over at midnight; the Quantième’s outsize date jumps in an instant. Its tens window is empty before the 10th, and after a month shorter than 31 days it steps through the missing days in the first seconds after midnight. The simple day/night indicators use 06:00 to 18:00 local time. Astronomique uses the calculated daylight period. Changes to the system zone are checked about once a minute while running. Graphics support varies by driver and compositor. Try `ICED_BACKEND=tiny-skia` for software rendering. It uses a solid background.
 
 ## Running the tests and rendering the gallery
 
@@ -110,7 +139,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --all-targets
 ```
 
-The tests render all ten faces with the software renderer. On a machine with a GPU, run `cargo test --locked traced -- --ignored` to check ray-traced rendering, the case preview and narrow windows.
+The tests render all eleven faces with the software renderer. On a machine with a GPU, run `cargo test --locked traced -- --ignored` to check ray-traced rendering, the case preview and narrow windows.
 
 To regenerate screenshots, set `FUSEAU_UPDATE_SNAPSHOTS=1` only for the command you need. Inspect the images and rerun the tests with the variable unset.
 
@@ -118,6 +147,11 @@ To regenerate screenshots, set `FUSEAU_UPDATE_SNAPSHOTS=1` only for the command 
 | --- | --- |
 | `cargo test --locked watch_gallery` | `gallery.png`, `detail.png`, `dials.png` |
 | `cargo test --locked midnight_case_preview` | `case-picker.png` |
+| `cargo test --locked traced_grande_finishes -- --ignored` (GPU) | `grande.png` |
+| `cargo test --locked traced_astronomique -- --ignored` (GPU) | `astronomique.png` |
+| `cargo test --locked traced_cyclorama_bezels -- --ignored` (GPU) | `cyclorama.png` |
+| `cargo test --locked traced_lighting_softens_reflections -- --ignored` (GPU) | `soften-lighting.png` |
+| `cargo test --locked traced_winding_crowns -- --ignored` (GPU) | `crowns.png` |
 
 Use `FUSEAU_CONFIG_DIR` to isolate manual previews and `FUSEAU_START` to start at a chosen RFC 3339 instant.
 

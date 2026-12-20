@@ -24,11 +24,14 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     let print = ctx.print(PRINT);
     let case = ctx.case_metal(YELLOW_GOLD);
     let indices = ctx.furniture_metal(YELLOW_GOLD);
-    let g = Geom::new(frame.size()).tinted(ctx.dial_tint(OPALINE_CENTER));
+    let g = ctx
+        .design
+        .geom(frame.size())
+        .tinted(ctx.dial_tint(OPALINE_CENTER));
     let r = g.dial;
 
     if !ctx.traced {
-        draw_case(frame, &g, case);
+        ctx.design.draw_case(frame, &g, case);
         radial_disc(
             frame,
             g.c,
@@ -108,7 +111,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
 
 pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let hands = ctx.hand_metal(ctx.furniture_metal(YELLOW_GOLD));
-    let g = Geom::new(frame.size());
+    let g = ctx.design.geom(frame.size());
     let r = g.dial;
     let a = &ctx.angles;
 
@@ -157,7 +160,9 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         |f, c, lit| minute.draw(f, c, lit),
     );
     draw_metal_cap(frame, g.c, r * 0.030, hands);
-    draw_glare(frame, &g);
+    if !ctx.traced {
+        draw_sapphire(frame, &g);
+    }
 }
 
 /// The case and the dial's ground, for the ray-traced renderer.

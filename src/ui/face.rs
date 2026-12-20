@@ -19,7 +19,8 @@ use super::common::{
     ROSE_GOLD, Tint, YELLOW_GOLD, draw_cap, draw_metal_cap, lerp, luminance,
 };
 use super::{
-    aviateur, bauhaus, email, grand, guilloche, nuit, octogone, opaline, plongeur, quantieme,
+    astronomique, aviateur, bauhaus, email, grand, guilloche, nuit, octogone, opaline, plongeur,
+    quantieme,
 };
 use iced::{Color, Point};
 
@@ -30,6 +31,8 @@ pub use super::traced::Ground;
 pub enum FaceKind {
     /// White enamel, italic numerals, date, day/night.
     Email,
+    /// Local daylight ring, silver moon and equation of time.
+    Astronomique,
     /// Perpetual calendar, moon phase and one-minute tourbillon.
     Grande,
     /// Yellow gold dress watch: applied batons, dauphine hands, small seconds.
@@ -51,7 +54,7 @@ pub enum FaceKind {
 }
 
 impl FaceKind {
-    pub const ALL: [FaceKind; 10] = [
+    pub const ALL: [FaceKind; 11] = [
         FaceKind::Email,
         FaceKind::Guilloche,
         FaceKind::Opaline,
@@ -62,6 +65,7 @@ impl FaceKind {
         FaceKind::Plongeur,
         FaceKind::Aviateur,
         FaceKind::Grande,
+        FaceKind::Astronomique,
     ];
 
     /// The face's dial can be given another colour. Nuit's aventurine
@@ -80,6 +84,7 @@ impl FaceKind {
         match self {
             FaceKind::Email => email::ground(ctx),
             FaceKind::Grande => grand::ground(ctx),
+            FaceKind::Astronomique => astronomique::ground(ctx),
             FaceKind::Opaline => opaline::ground(ctx),
             FaceKind::Quantieme => quantieme::ground(ctx),
             FaceKind::Nuit => nuit::ground(ctx),
@@ -96,6 +101,7 @@ impl FaceKind {
         match self {
             FaceKind::Email => "email",
             FaceKind::Grande => "grande",
+            FaceKind::Astronomique => "astronomique",
             FaceKind::Opaline => "opaline",
             FaceKind::Quantieme => "quantieme",
             FaceKind::Nuit => "nuit",
@@ -115,6 +121,7 @@ impl FaceKind {
         match self {
             FaceKind::Email => "Émail",
             FaceKind::Grande => "Grande Complication",
+            FaceKind::Astronomique => "Astronomique",
             FaceKind::Opaline => "Opaline",
             FaceKind::Quantieme => "Quantième",
             FaceKind::Nuit => "Nuit",
@@ -139,12 +146,25 @@ impl FaceKind {
             | FaceKind::Bauhaus
             | FaceKind::Octogone
             | FaceKind::Plongeur => base,
+            // Full local date for seasonal daylight, hourly phase for the moon.
+            FaceKind::Astronomique => {
+                ((reading.date.year() as u16 as u64) << 24)
+                    | ((reading.date.day_of_year() as u64) << 12)
+                    | ((southern as u64) << 11)
+                    | (moon_age * 24.0) as u64
+            }
             // The moon disc turns ~0.25° an hour: redraw hourly.
             FaceKind::Grande => {
                 base | (reading.date.month() as u64) << 8
                     | (reading.date.weekday().to_monday_zero_offset() as u64) << 12
                     | ((moon_age * 24.0) as u64) << 16
                     | (southern as u64) << 32
+                    | (crate::complications::CalendarJump::active(
+                        reading.hour,
+                        reading.minute,
+                        reading.seconds,
+                    ) as u64)
+                        << 33
             }
         }
     }
@@ -434,6 +454,7 @@ impl DialColor {
 /// Everything a face can show at one instant.
 #[derive(Clone)]
 pub struct Context<'a> {
+    pub design: super::case::Design,
     /// The user's choice of case metal; None keeps the face's own.
     pub case: Option<Metal>,
     /// The user's choice of finish for the hands.
@@ -449,8 +470,10 @@ pub struct Context<'a> {
     /// The case and the dial's ground are ray-traced beneath this canvas:
     /// the face draws neither.
     pub traced: bool,
+    pub lighting: super::traced::Lighting,
     /// Show the date window on faces where it is optional.
     pub date: bool,
+    pub now: jiff::Timestamp,
     pub reading: &'a Reading,
     pub angles: HandAngles,
     pub calendar: Calendar,
@@ -458,10 +481,19 @@ pub struct Context<'a> {
     pub moon_age: f64,
     /// Southern-hemisphere city: the moon's lit side is mirrored.
     pub southern: bool,
+    pub daylight: Option<&'a crate::solar::Daylight>,
     pub escapement: &'a Escapement,
 }
 
 impl Context<'_> {
+    pub fn lighting(&self) -> super::traced::Lighting {
+        if self.traced {
+            self.lighting
+        } else {
+            super::traced::Lighting::default()
+        }
+    }
+
     /// The metal to draw the case in, given the one the face was designed in.
     pub fn case_metal(&self, designed: Metal) -> Metal {
         self.case.unwrap_or(designed).matted(self.matte)
@@ -488,6 +520,16 @@ impl Context<'_> {
     /// are blued steel unless the user chose otherwise.
     pub fn hand_glint(&self) -> Color {
         self.hands.metal().map_or(BLUED_LIGHT, |m| m.light)
+    }
+
+    /// The polished left flank of a pomme hand reflects a different
+    /// strip of the room as the hand turns.
+    pub fn pomme_glint(&self, angle: f64) -> (Color, f32) {
+        (
+            self.hand_glint(),
+            self.lighting()
+                .glint(angle as f32 - std::f32::consts::FRAC_PI_2),
+        )
     }
 
     /// The cap over the pivot of hands designed in blued steel.
@@ -617,11 +659,11 @@ impl<Message> canvas::Program<Message> for WatchFace<'_, Message> {
         } else {
             &self.ctx
         };
-        let dial = self
-            .dial
-            .draw(renderer, bounds.size(), |f| match self.kind {
+        let dial = self.dial.draw(renderer, bounds.size(), |f| {
+            match self.kind {
                 FaceKind::Email => email::draw_dial(f, ctx),
                 FaceKind::Grande => grand::draw_dial(f, ctx),
+                FaceKind::Astronomique => astronomique::draw_dial(f, ctx),
                 FaceKind::Opaline => opaline::draw_dial(f, ctx),
                 FaceKind::Quantieme => quantieme::draw_dial(f, ctx),
                 FaceKind::Nuit => nuit::draw_dial(f, ctx),
@@ -630,11 +672,16 @@ impl<Message> canvas::Program<Message> for WatchFace<'_, Message> {
                 FaceKind::Bauhaus => bauhaus::draw_dial(f, ctx),
                 FaceKind::Octogone => octogone::draw_dial(f, ctx),
                 FaceKind::Plongeur => plongeur::draw_dial(f, ctx),
-            });
+            }
+            if ctx.design.has_crown() {
+                ctx.design.draw_crown(f, self.kind.ground(ctx).case);
+            }
+        });
         let mut moving = Frame::new(renderer, bounds.size());
         match self.kind {
             FaceKind::Email => email::draw_moving(&mut moving, ctx),
             FaceKind::Grande => grand::draw_moving(&mut moving, ctx),
+            FaceKind::Astronomique => astronomique::draw_moving(&mut moving, ctx),
             FaceKind::Opaline => opaline::draw_moving(&mut moving, ctx),
             FaceKind::Quantieme => quantieme::draw_moving(&mut moving, ctx),
             FaceKind::Nuit => nuit::draw_moving(&mut moving, ctx),
@@ -654,7 +701,10 @@ impl<Message> canvas::Program<Message> for WatchFace<'_, Message> {
             FaceKind::Guilloche => guilloche::date_discs(size, ctx),
             FaceKind::Octogone => octogone::date_discs(size, ctx),
             FaceKind::Plongeur => plongeur::date_discs(size, ctx),
-            FaceKind::Grande | FaceKind::Opaline | FaceKind::Nuit | FaceKind::Bauhaus => Vec::new(),
+            FaceKind::Grande => grand::date_discs(size, ctx),
+            FaceKind::Astronomique | FaceKind::Opaline | FaceKind::Nuit | FaceKind::Bauhaus => {
+                Vec::new()
+            }
         };
         let mut layers = vec![dial];
         for disc in discs {
