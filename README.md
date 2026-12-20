@@ -28,6 +28,12 @@ xattr -dr com.apple.quarantine /Applications/Fuseau.app
 
 If the disk image itself won’t open, run `xattr -d com.apple.quarantine` on the downloaded `.dmg` first.
 
+Each release from v0.1.39 on carries a build attestation. To check that a download was built from this repository by its release workflow, install the [GitHub CLI](https://cli.github.com) and run
+
+```sh
+gh attestation verify <downloaded file> --repo dxcharles/fuseau
+```
+
 To build from source instead, install a current stable Rust toolchain with Cargo. Windows builds use the MSVC toolchain and Windows SDK. On macOS install the Xcode Command Line Tools. On Ubuntu install `build-essential pkg-config libxkbcommon-dev libwayland-dev libx11-dev`.
 
 From the repository root, run

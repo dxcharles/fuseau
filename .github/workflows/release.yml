@@ -71,6 +71,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # To sign a statement that this workflow built the files.
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -85,6 +88,19 @@ jobs:
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
+      - name: Attest that this workflow built the files
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/*
+
+      - name: Verify the attestations as a downloader would
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for file in dist/*; do
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY"
+          done
+
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -97,7 +113,7 @@ jobs:
           - **Windows**: unpack the ZIP and run `fuseau.exe`. SmartScreen may ask for confirmation.
           - **Linux**: install the `.deb`, or unpack the tarball and run `fuseau`.
 
-          `SHA256SUMS.txt` lists the checksum of each file.
+          `SHA256SUMS.txt` lists the checksum of each file. To check that a file was built from this repository by its release workflow, run `gh attestation verify <file> --repo dxcharles/fuseau` with the [GitHub CLI](https://cli.github.com).
           NOTES
           gh release create "$GITHUB_REF_NAME" dist/* \
             --verify-tag \
