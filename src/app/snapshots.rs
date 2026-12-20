@@ -702,13 +702,42 @@ fn hover_menu_opens_picker_and_modal_owns_the_clicks() {
     let _ = app.update(Message::SetHoverMenu(true));
     let _ = app.update(Message::DragOver(None));
     app.last_frame += HOVER_DELAY;
-    // The "+" ends the row of case dots. Where that is depends on the
-    // caption's width, and so on the system's fonts.
-    let open = (150..420)
-        .step_by(3)
-        .map(|x| click(&app, x as f32, 154.))
-        .find(|m| m.iter().any(|m| matches!(m, Message::OpenCasePicker(_))))
-        .unwrap_or_default();
+    // The "+" ends the row of case dots. Where that is depends on how the
+    // system's fonts set the caption and the chips, so look for it: from
+    // below, to reach it before the face list, which would open over it.
+    let open = {
+        let mut renderer = renderer();
+        let mut ui = UserInterface::build(
+            app.view(),
+            iced::Size::new(1400.0, 900.0),
+            Default::default(),
+            &mut renderer,
+        );
+        let points = (20..90)
+            .rev()
+            .flat_map(|y| (5..175).map(move |x| iced::Point::new(x as f32 * 4., y as f32 * 4.)));
+        let mut found = Vec::new();
+        for at in points {
+            let mut messages = Vec::new();
+            let _ = ui.update(
+                &[
+                    Event::Mouse(mouse::Event::CursorMoved { position: at }),
+                    Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+                    Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+                ],
+                mouse::Cursor::Available(at),
+                &mut renderer,
+                &mut iced_core::clipboard::Null,
+                &mut messages,
+            );
+            messages.retain(|m| matches!(m, Message::OpenCasePicker(CaseTarget::Watch(None))));
+            if !messages.is_empty() {
+                found = messages;
+                break;
+            }
+        }
+        found
+    };
     assert!(
         open.iter()
             .any(|m| matches!(m, Message::OpenCasePicker(CaseTarget::Watch(None)))),
