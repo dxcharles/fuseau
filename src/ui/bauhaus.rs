@@ -11,6 +11,7 @@ use iced::{Color, Point};
 use super::common::*;
 use super::face::Context;
 use super::fonts;
+use super::traced::{Ground, Shape};
 
 const DIAL_CENTER: Color = rgb(0xF5, 0xF4, 0xEF);
 const DIAL_EDGE: Color = rgb(0xE2, 0xE1, 0xDA);
@@ -26,10 +27,15 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     let g = Geom::new(frame.size()).tinted(ctx.dial_tint(DIAL_CENTER));
     let r = g.dial;
 
-    draw_case(frame, &g, case);
-    radial_disc(frame, g.c, r, g.tint.of(DIAL_EDGE), g.tint.of(DIAL_CENTER));
+    if !ctx.traced {
+        draw_case(frame, &g, case);
+        radial_disc(frame, g.c, r, g.tint.of(DIAL_EDGE), g.tint.of(DIAL_CENTER));
+    }
     sunburst(frame, g.c, r, &g.tint);
-    inner_shadow(frame, g.c, r, r * 0.008, 0.10);
+    if !ctx.traced {
+        inner_shadow(frame, g.c, r, r * 0.008, 0.10);
+        subsurface(frame, g.c, r, g.tint.of(DIAL_CENTER), ctx.subsurface);
+    }
 
     // Minute track: hairlines, a little heavier every five minutes.
     for i in 0..60 {
@@ -148,17 +154,51 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
 
     let s = r * SECONDS_R;
     let sc = g.at(0.0, SECONDS_Y);
-    with_shadow(frame, sc, r, 0.006, a.second as f32, blued, |f, c, _| {
-        baton(f, s * 0.88, s * 0.24, s * 0.045, c, None);
-        f.fill(&Path::circle(Point::ORIGIN, s * 0.085), c);
-    });
+    with_shadow(
+        frame,
+        ctx.subsurface,
+        sc,
+        r,
+        0.006,
+        a.second as f32,
+        blued,
+        |f, c, _| {
+            baton(f, s * 0.88, s * 0.24, s * 0.045, c, None);
+            f.fill(&Path::circle(Point::ORIGIN, s * 0.085), c);
+        },
+    );
 
-    with_shadow(frame, g.c, r, 0.010, a.hour as f32, blued, |f, c, lit| {
-        baton(f, r * 0.50, r * 0.10, r * 0.030, c, lit.then_some(glint))
-    });
-    with_shadow(frame, g.c, r, 0.016, a.minute as f32, blued, |f, c, lit| {
-        baton(f, r * 0.84, r * 0.12, r * 0.022, c, lit.then_some(glint))
-    });
+    with_shadow(
+        frame,
+        ctx.subsurface,
+        g.c,
+        r,
+        0.010,
+        a.hour as f32,
+        blued,
+        |f, c, lit| baton(f, r * 0.50, r * 0.10, r * 0.030, c, lit.then_some(glint)),
+    );
+    with_shadow(
+        frame,
+        ctx.subsurface,
+        g.c,
+        r,
+        0.016,
+        a.minute as f32,
+        blued,
+        |f, c, lit| baton(f, r * 0.84, r * 0.12, r * 0.022, c, lit.then_some(glint)),
+    );
     ctx.hand_cap(frame, g.c, r * 0.032);
     draw_glare(frame, &g);
+}
+
+/// The case and the dial's ground, for the ray-traced renderer.
+pub fn ground(ctx: &Context) -> Ground {
+    let tint = ctx.dial_tint(DIAL_CENTER);
+    Ground {
+        case: ctx.case_metal(STEEL),
+        edge: tint.of(DIAL_EDGE),
+        centre: tint.of(DIAL_CENTER),
+        shape: Shape::Round,
+    }
 }

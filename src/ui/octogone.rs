@@ -5,12 +5,13 @@
 
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_8, TAU};
 
-use iced::widget::canvas::{Frame, LineCap, Path, Stroke};
+use iced::widget::canvas::{Frame, LineCap, Path, Stroke, Style, gradient};
 use iced::{Color, Point, Size, Vector};
 
 use super::common::*;
 use super::face::Context;
 use super::fonts;
+use super::traced::{Ground, Shape};
 use crate::complications::date_disc_offset;
 
 const BLUE_CENTER: Color = rgb(0x24, 0x45, 0x7C);
@@ -38,12 +39,19 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     let g = Geom::new(frame.size()).tinted(ctx.dial_tint(BLUE_CENTER));
     let r = g.dial * OPENING;
 
-    draw_case(frame, &g, case);
-    draw_bezel(frame, &g, case);
+    if !ctx.traced {
+        draw_body(frame, &g, case);
+    }
+    draw_bezel(frame, &g, case, ctx.traced);
 
     // Dial: the embossed centre inside a plain flange for the minutes.
-    radial_disc(frame, g.c, r, g.tint.of(BLUE_EDGE), g.tint.of(BLUE_CENTER));
+    if !ctx.traced {
+        radial_disc(frame, g.c, r, g.tint.of(BLUE_EDGE), g.tint.of(BLUE_CENTER));
+    }
     sunburst(frame, g.c, r, &g.tint);
+    if !ctx.traced {
+        subsurface(frame, g.c, r, g.tint.of(BLUE_CENTER), ctx.subsurface);
+    }
     let field = r * 0.90;
     let pitch = r * 0.082;
     for direction in [0.0, FRAC_PI_2] {
@@ -82,7 +90,9 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
             Stroke::default().with_color(print).with_width(r * width),
         );
     }
-    inner_shadow(frame, g.c, r, r * 0.012, 0.35);
+    if !ctx.traced {
+        inner_shadow(frame, g.c, r, r * 0.012, 0.35);
+    }
 
     // Applied markers, doubled at 12; 3 gives way to the date.
     for h in 0..12 {
@@ -149,55 +159,133 @@ pub fn date_discs(size: Size, ctx: &Context) -> Vec<DateDisc> {
     }]
 }
 
+/// The case, in `Geom::case` radii to its corners: an octagon a little
+/// wider than the bezel, so that its facets show all round it.
+const BODY: f32 = 1.045;
+
+/// The case under the bezel: eight brushed facets with a polished chamfer
+/// along their outer edge, and the shadow the watch casts.
+fn draw_body(frame: &mut Frame, g: &Geom, case: Metal) {
+    let outer = g.case * BODY;
+    for i in 0..10 {
+        let t = i as f32 / 10.0;
+        frame.fill(
+            &octagon(
+                Point::new(g.c.x + g.case * 0.012, g.c.y + g.case * 0.030),
+                outer * (1.0 + 0.04 * t),
+            ),
+            rgba(Color::BLACK, 0.06 * (1.0 - t)),
+        );
+    }
+    frame.fill(&octagon(g.c, outer), metal_bands(g.c, outer, case, false));
+    // The chamfer catches the lamp on the lit side and loses it on the
+    // other; a polished one shows it brighter.
+    let chamfer = g.case * 0.018;
+    let lit = gradient::Linear::new(
+        Point::new(g.c.x - outer * 0.7, g.c.y - outer * 0.7),
+        Point::new(g.c.x + outer * 0.7, g.c.y + outer * 0.7),
+    )
+    .add_stop(
+        0.0,
+        rgba(case.glint(0.4 * case.polish), 0.45 + 0.30 * case.polish),
+    )
+    .add_stop(0.45, rgba(case.light, 0.10))
+    .add_stop(0.55, rgba(case.dark, 0.10))
+    .add_stop(1.0, rgba(case.dark, 0.55));
+    frame.stroke(
+        &octagon(g.c, outer - chamfer * 0.6),
+        Stroke {
+            style: Style::Gradient(lit.into()),
+            width: chamfer,
+            ..Stroke::default()
+        },
+    );
+    feather(frame, &octagon(g.c, outer), case.dark);
+}
+
 /// Brushed octagon with a polished bevel and eight hexagonal screws whose
 /// slots follow the circle.
-fn draw_bezel(frame: &mut Frame, g: &Geom, case: Metal) {
+fn draw_bezel(frame: &mut Frame, g: &Geom, case: Metal, traced: bool) {
     let outer = g.case * 0.995;
-    let stops = [case.light, case.mid, case.dark];
-    frame.fill(&octagon(g.c, outer), metal_fill(g.c, outer, stops, false));
-    // Polished bevel around the brushed top.
-    frame.stroke(
-        &octagon(g.c, outer * 0.985),
-        Stroke::default()
-            .with_color(rgba(Color::WHITE, 0.55))
-            .with_width(g.case * 0.012),
-    );
-    frame.fill(
-        &octagon(g.c, outer * 0.965),
-        metal_fill(
-            g.c,
-            outer,
-            [
-                lerp(case.light, case.mid, 0.35),
-                case.mid,
-                lerp(case.mid, case.dark, 0.55),
-            ],
-            false,
-        ),
-    );
-    // Vertical brushing.
-    hatch(
-        frame,
-        g.c,
-        outer * 0.89,
-        0.0,
-        g.case * 0.011,
-        0.0,
-        g.case * 0.003,
-        rgba(Color::BLACK, 0.07),
-    );
-    // Polished step down to the dial.
     let opening = g.dial * OPENING;
-    frame.fill(
-        &Path::circle(g.c, opening * 1.045),
-        metal_fill(g.c, opening * 1.045, stops, true),
-    );
-    frame.stroke(
-        &Path::circle(g.c, opening * 1.004),
-        Stroke::default()
-            .with_color(rgba(case.dark, 0.9))
-            .with_width(opening * 0.008),
-    );
+    // Ray-traced, only the screws are left to draw.
+    if !traced {
+        // The bezel stands proud of the case: it casts a little shadow.
+        frame.with_save(|f| {
+            f.translate(Vector::new(g.case * 0.006, g.case * 0.014));
+            f.fill(&octagon(g.c, outer), rgba(Color::BLACK, 0.28));
+        });
+        frame.fill(&octagon(g.c, outer), metal_bands(g.c, outer, case, false));
+        feather(frame, &octagon(g.c, outer), rgba(case.dark, 0.8));
+        // Polished bevel around the brushed top. Blasted, it is still an
+        // edge that catches the light, only duller.
+        frame.stroke(
+            &octagon(g.c, outer * 0.985),
+            Stroke::default()
+                .with_color(rgba(
+                    case.glint(0.5 * case.polish),
+                    0.38 + 0.22 * case.polish,
+                ))
+                .with_width(g.case * 0.012),
+        );
+        frame.fill(
+            &octagon(g.c, outer * 0.965),
+            metal_fill(
+                g.c,
+                outer,
+                [
+                    lerp(case.light, case.mid, 0.35),
+                    case.mid,
+                    lerp(case.mid, case.dark, 0.55),
+                ],
+                false,
+            ),
+        );
+        // Vertical brushing, and what it does to a reflection: the lamp
+        // is drawn out into a band across the grain.
+        hatch(
+            frame,
+            g.c,
+            outer * 0.89,
+            0.0,
+            g.case * 0.011,
+            0.0,
+            g.case * 0.003,
+            rgba(Color::BLACK, 0.07),
+        );
+        let top = outer * 0.965;
+        let streak = gradient::Linear::new(
+            Point::new(g.c.x, g.c.y - top),
+            Point::new(g.c.x, g.c.y + top),
+        )
+        .add_stop(0.02, rgba(case.light, 0.0))
+        .add_stop(0.16, rgba(case.glint(0.3), 0.34))
+        .add_stop(0.34, rgba(case.light, 0.0))
+        .add_stop(0.80, rgba(case.dark, 0.0))
+        .add_stop(0.97, rgba(case.dark, 0.22));
+        frame.fill(&octagon(g.c, top), streak);
+        // Polished step down to the dial.
+        frame.fill(
+            &Path::circle(g.c, opening * 1.045),
+            metal_bands(g.c, opening * 1.045, case, true),
+        );
+        feather(
+            frame,
+            &Path::circle(g.c, opening * 1.045),
+            rgba(case.dark, 0.5),
+        );
+        frame.stroke(
+            &Path::circle(g.c, opening * 1.004),
+            Stroke::default()
+                .with_color(rgba(case.dark, 0.9))
+                .with_width((opening * 0.008).max(1.2)),
+        );
+        feather(
+            frame,
+            &Path::circle(g.c, opening * 1.004),
+            rgba(case.dark, 0.7),
+        );
+    }
 
     let ring = (opening * 1.045 + outer * 0.965 * FRAC_PI_8.cos()) / 2.0;
     let size = g.case * 0.034;
@@ -288,15 +376,48 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let metal = ctx.hand_color(WHITE_GOLD.mid);
     let lume = ctx.lume_inset(0.54);
 
-    with_shadow(frame, g.c, r, 0.012, a.hour as f32, metal, |f, c, lit| {
-        baton(f, r * 0.50, r * 0.09, r * 0.068, c, lit.then_some(lume))
-    });
-    with_shadow(frame, g.c, r, 0.018, a.minute as f32, metal, |f, c, lit| {
-        baton(f, r * 0.80, r * 0.10, r * 0.056, c, lit.then_some(lume))
-    });
-    with_shadow(frame, g.c, r, 0.024, a.second as f32, metal, |f, c, _| {
-        draw_seconds_hand(f, r, c)
-    });
+    with_shadow(
+        frame,
+        ctx.subsurface,
+        g.c,
+        r,
+        0.012,
+        a.hour as f32,
+        metal,
+        |f, c, lit| baton(f, r * 0.50, r * 0.09, r * 0.068, c, lit.then_some(lume)),
+    );
+    with_shadow(
+        frame,
+        ctx.subsurface,
+        g.c,
+        r,
+        0.018,
+        a.minute as f32,
+        metal,
+        |f, c, lit| baton(f, r * 0.80, r * 0.10, r * 0.056, c, lit.then_some(lume)),
+    );
+    with_shadow(
+        frame,
+        ctx.subsurface,
+        g.c,
+        r,
+        0.024,
+        a.second as f32,
+        metal,
+        |f, c, _| draw_seconds_hand(f, r, c),
+    );
     draw_metal_cap(frame, g.c, r * 0.036, ctx.hand_metal(WHITE_GOLD));
     draw_glare(frame, &Geom { dial: r, ..g });
+}
+
+/// The case, the octagonal bezel and the dial's ground, for the
+/// ray-traced renderer.
+pub fn ground(ctx: &Context) -> Ground {
+    let tint = ctx.dial_tint(BLUE_CENTER);
+    Ground {
+        case: ctx.case_metal(STEEL),
+        edge: tint.of(BLUE_EDGE),
+        centre: tint.of(BLUE_CENTER),
+        shape: Shape::Octagon { opening: OPENING },
+    }
 }

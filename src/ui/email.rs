@@ -10,6 +10,7 @@ use iced::{Color, Point, Size, Vector};
 use super::common::*;
 use super::face::Context;
 use super::fonts;
+use super::traced::{Ground, Shape};
 use crate::complications::date_disc_offset;
 
 const ENAMEL_CENTER: Color = rgb(0xFB, 0xF9, 0xF3);
@@ -21,16 +22,21 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     let g = Geom::new(frame.size()).tinted(ctx.dial_tint(ENAMEL_CENTER));
     let r = g.dial;
 
-    draw_case(frame, &g, case);
-    radial_disc(
-        frame,
-        g.c,
-        r,
-        g.tint.of(ENAMEL_EDGE),
-        g.tint.of(ENAMEL_CENTER),
-    );
+    if !ctx.traced {
+        draw_case(frame, &g, case);
+        radial_disc(
+            frame,
+            g.c,
+            r,
+            g.tint.of(ENAMEL_EDGE),
+            g.tint.of(ENAMEL_CENTER),
+        );
+    }
     sunburst(frame, g.c, r, &g.tint);
-    inner_shadow(frame, g.c, r, r * 0.008, 0.10);
+    if !ctx.traced {
+        inner_shadow(frame, g.c, r, r * 0.008, 0.10);
+        subsurface(frame, g.c, r, g.tint.of(ENAMEL_CENTER), ctx.subsurface);
+    }
 
     draw_minute_track(frame, &g, ink);
     for n in 1..=12 {
@@ -133,15 +139,47 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let a = &ctx.angles;
     let (hour, minute) = (Pomme::hour(r), Pomme::minute(r, 0.86));
 
-    with_shadow(frame, g.c, r, 0.010, a.hour as f32, blued, |f, c, lit| {
-        hour.draw(f, c, lit.then_some(glint))
-    });
-    with_shadow(frame, g.c, r, 0.016, a.minute as f32, blued, |f, c, lit| {
-        minute.draw(f, c, lit.then_some(glint))
-    });
-    with_shadow(frame, g.c, r, 0.024, a.second as f32, blued, |f, c, _| {
-        draw_seconds_hand(f, r, c)
-    });
+    with_shadow(
+        frame,
+        ctx.subsurface,
+        g.c,
+        r,
+        0.010,
+        a.hour as f32,
+        blued,
+        |f, c, lit| hour.draw(f, c, lit.then_some(glint)),
+    );
+    with_shadow(
+        frame,
+        ctx.subsurface,
+        g.c,
+        r,
+        0.016,
+        a.minute as f32,
+        blued,
+        |f, c, lit| minute.draw(f, c, lit.then_some(glint)),
+    );
+    with_shadow(
+        frame,
+        ctx.subsurface,
+        g.c,
+        r,
+        0.024,
+        a.second as f32,
+        blued,
+        |f, c, _| draw_seconds_hand(f, r, c),
+    );
     ctx.hand_cap(frame, g.c, r * 0.036);
     draw_glare(frame, &g);
+}
+
+/// The case and the dial's ground, for the ray-traced renderer.
+pub fn ground(ctx: &Context) -> Ground {
+    let tint = ctx.dial_tint(ENAMEL_CENTER);
+    Ground {
+        case: ctx.case_metal(ROSE_GOLD),
+        edge: tint.of(ENAMEL_EDGE),
+        centre: tint.of(ENAMEL_CENTER),
+        shape: Shape::Round,
+    }
 }

@@ -10,6 +10,7 @@ use iced::{Color, Point};
 use super::common::*;
 use super::face::Context;
 use super::fonts;
+use super::traced::{Ground, Shape};
 
 const NIGHT_CENTER: Color = rgb(0x1A, 0x2A, 0x66);
 const NIGHT_EDGE: Color = rgb(0x06, 0x0A, 0x22);
@@ -20,13 +21,19 @@ const FLECK_COLD: Color = rgb(0xD6, 0xE4, 0xFF);
 pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     let print = ctx.print(PRINT);
     let case = ctx.case_metal(WHITE_GOLD);
+    let indices = ctx.furniture_metal(WHITE_GOLD);
     let g = Geom::new(frame.size());
     let r = g.dial;
 
-    draw_case(frame, &g, case);
-    radial_disc(frame, g.c, r, NIGHT_EDGE, NIGHT_CENTER);
+    if !ctx.traced {
+        draw_case(frame, &g, case);
+        radial_disc(frame, g.c, r, NIGHT_EDGE, NIGHT_CENTER);
+    }
     draw_aventurine(frame, &g);
-    inner_shadow(frame, g.c, r, r * 0.010, 0.35);
+    if !ctx.traced {
+        inner_shadow(frame, g.c, r, r * 0.010, 0.35);
+        subsurface(frame, g.c, r, NIGHT_CENTER, ctx.subsurface);
+    }
 
     // Printed dot minute track.
     for i in 0..60 {
@@ -51,12 +58,12 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
                         a + side * 0.032,
                         r * 0.15,
                         r * 0.032,
-                        case,
+                        indices,
                     );
                 }
             }
-            3 | 6 | 9 => applied_baton(frame, g.c, r * 0.83, a, r * 0.15, r * 0.036, case),
-            _ => applied_dot(frame, g.polar(r * 0.85, a), r * 0.030, case),
+            3 | 6 | 9 => applied_baton(frame, g.c, r * 0.83, a, r * 0.15, r * 0.036, indices),
+            _ => applied_dot(frame, g.polar(r * 0.85, a), r * 0.030, indices),
         }
     }
 
@@ -114,7 +121,7 @@ fn draw_aventurine(frame: &mut Frame, g: &Geom) {
 }
 
 pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
-    let hands = ctx.hand_metal(ctx.case_metal(WHITE_GOLD));
+    let hands = ctx.hand_metal(ctx.furniture_metal(WHITE_GOLD));
     let g = Geom::new(frame.size());
     let r = g.dial;
     let a = &ctx.angles;
@@ -129,14 +136,29 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         width: r * 0.056,
         tail: r * 0.07,
     };
-    metal_hand(frame, g.c, r, 0.012, a.hour as f32, hands, |f, c, lit| {
-        hour.draw(f, c, lit)
-    });
-    metal_hand(frame, g.c, r, 0.018, a.minute as f32, hands, |f, c, lit| {
-        minute.draw(f, c, lit)
-    });
+    metal_hand(
+        frame,
+        ctx.subsurface,
+        g.c,
+        r,
+        0.012,
+        a.hour as f32,
+        hands,
+        |f, c, lit| hour.draw(f, c, lit),
+    );
+    metal_hand(
+        frame,
+        ctx.subsurface,
+        g.c,
+        r,
+        0.018,
+        a.minute as f32,
+        hands,
+        |f, c, lit| minute.draw(f, c, lit),
+    );
     with_shadow(
         frame,
+        ctx.subsurface,
         g.c,
         r,
         0.024,
@@ -146,4 +168,14 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     );
     draw_metal_cap(frame, g.c, r * 0.030, hands);
     draw_glare(frame, &g);
+}
+
+/// The case and the dial's ground, for the ray-traced renderer.
+pub fn ground(ctx: &Context) -> Ground {
+    Ground {
+        case: ctx.case_metal(WHITE_GOLD),
+        edge: NIGHT_EDGE,
+        centre: NIGHT_CENTER,
+        shape: Shape::Round,
+    }
 }

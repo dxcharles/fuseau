@@ -15,8 +15,8 @@ use crate::time::Reading;
 use std::time::Instant;
 
 use super::common::{
-    BLACK_STEEL, BLUED_LIGHT, BLUED_STEEL, PLATINUM, ROSE_GOLD, Tint, YELLOW_GOLD, draw_cap,
-    draw_metal_cap, lerp,
+    BLACK_STEEL, BLACK_STEEL_MATTE, BLACK_STEEL_POLISHED, BLUED_LIGHT, BLUED_STEEL, PLATINUM,
+    ROSE_GOLD, Tint, YELLOW_GOLD, draw_cap, draw_metal_cap, lerp,
 };
 use super::{
     aviateur, bauhaus, email, grand, guilloche, nuit, octogone, opaline, plongeur, quantieme,
@@ -24,6 +24,7 @@ use super::{
 use iced::{Color, Point};
 
 pub use super::common::Metal;
+pub use super::traced::Ground;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FaceKind {
@@ -72,6 +73,22 @@ impl FaceKind {
     /// The face has a date window the user can show or hide.
     pub fn optional_date(self) -> bool {
         self == FaceKind::Guilloche
+    }
+
+    /// The case and the dial's ground, for the ray-traced renderer.
+    pub fn ground(self, ctx: &Context) -> Ground {
+        match self {
+            FaceKind::Email => email::ground(ctx),
+            FaceKind::Grande => grand::ground(ctx),
+            FaceKind::Opaline => opaline::ground(ctx),
+            FaceKind::Quantieme => quantieme::ground(ctx),
+            FaceKind::Nuit => nuit::ground(ctx),
+            FaceKind::Aviateur => aviateur::ground(ctx),
+            FaceKind::Guilloche => guilloche::ground(ctx),
+            FaceKind::Bauhaus => bauhaus::ground(ctx),
+            FaceKind::Octogone => octogone::ground(ctx),
+            FaceKind::Plongeur => plongeur::ground(ctx),
+        }
     }
 
     /// Stable id stored in settings.
@@ -148,27 +165,48 @@ pub enum CaseMetal {
     Platinum,
     Gold,
     RoseGold,
+    /// Blackened steel, polished.
+    BlackSteel,
+    /// Blackened steel, bead-blasted.
+    MatteBlackSteel,
+    MidnightBlue,
+    Custom([u8; 3]),
 }
 
 impl CaseMetal {
-    pub const ALL: [CaseMetal; 4] = [
+    pub const ALL: [CaseMetal; 7] = [
         CaseMetal::Original,
         CaseMetal::Platinum,
         CaseMetal::Gold,
         CaseMetal::RoseGold,
+        CaseMetal::BlackSteel,
+        CaseMetal::MatteBlackSteel,
+        CaseMetal::MidnightBlue,
     ];
 
     /// Stable id stored in settings.
-    pub fn id(self) -> &'static str {
+    pub fn id(self) -> String {
         match self {
             CaseMetal::Original => "original",
             CaseMetal::Platinum => "platinum",
             CaseMetal::Gold => "gold",
             CaseMetal::RoseGold => "rose-gold",
+            CaseMetal::BlackSteel => "black-steel",
+            CaseMetal::MatteBlackSteel => "matte-black-steel",
+            CaseMetal::MidnightBlue => "midnight-blue",
+            CaseMetal::Custom([r, g, b]) => return format!("#{r:02X}{g:02X}{b:02X}"),
         }
+        .into()
     }
 
     pub fn from_id(id: &str) -> Option<Self> {
+        if let Some(hex) = id.strip_prefix('#') {
+            if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return None;
+            }
+            let [_, r, g, b] = u32::from_str_radix(hex, 16).ok()?.to_be_bytes();
+            return Some(Self::Custom([r, g, b]));
+        }
         Self::ALL.into_iter().find(|m| m.id() == id)
     }
 
@@ -178,6 +216,10 @@ impl CaseMetal {
             CaseMetal::Platinum => "Platinum",
             CaseMetal::Gold => "Gold",
             CaseMetal::RoseGold => "Rose Gold",
+            CaseMetal::BlackSteel => "Black Steel",
+            CaseMetal::MatteBlackSteel => "Matte Black Steel",
+            CaseMetal::MidnightBlue => "Midnight Blue",
+            CaseMetal::Custom(_) => "Custom color",
         }
     }
 
@@ -188,6 +230,10 @@ impl CaseMetal {
             CaseMetal::Platinum => Some(PLATINUM),
             CaseMetal::Gold => Some(YELLOW_GOLD),
             CaseMetal::RoseGold => Some(ROSE_GOLD),
+            CaseMetal::BlackSteel => Some(BLACK_STEEL_POLISHED),
+            CaseMetal::MatteBlackSteel => Some(BLACK_STEEL_MATTE),
+            CaseMetal::MidnightBlue => Some(Metal::tinted([0x19, 0x2E, 0x52])),
+            CaseMetal::Custom(rgb) => Some(Metal::tinted(rgb)),
         }
     }
 }
@@ -340,6 +386,7 @@ impl DialColor {
 }
 
 /// Everything a face can show at one instant.
+#[derive(Clone)]
 pub struct Context<'a> {
     /// The user's choice of case metal; None keeps the face's own.
     pub case: Option<Metal>,
@@ -349,6 +396,13 @@ pub struct Context<'a> {
     pub lettering: Finish,
     /// The user's choice of dial colour.
     pub dial: DialColor,
+    /// How matte the case is, from 0 (as the metal comes) to 1 (blasted).
+    pub matte: f32,
+    /// How far light scatters beneath the dial's surface, 0..1.
+    pub subsurface: f32,
+    /// The case and the dial's ground are ray-traced beneath this canvas:
+    /// the face draws neither.
+    pub traced: bool,
     /// Show the date window on faces where it is optional.
     pub date: bool,
     pub reading: &'a Reading,
@@ -364,7 +418,14 @@ pub struct Context<'a> {
 impl Context<'_> {
     /// The metal to draw the case in, given the one the face was designed in.
     pub fn case_metal(&self, designed: Metal) -> Metal {
-        self.case.unwrap_or(designed)
+        self.case.unwrap_or(designed).matted(self.matte)
+    }
+
+    /// The metal of applied indices, and of hands made to match the case,
+    /// given the one the face was designed in. They follow the case,
+    /// except a blackened one.
+    pub fn furniture_metal(&self, designed: Metal) -> Metal {
+        self.case.filter(|m| !m.blackened()).unwrap_or(designed)
     }
 
     /// The metal of faceted hands, given the one the face was designed in.
@@ -404,6 +465,16 @@ impl Context<'_> {
     /// Recolours the dial, given the main tone the face was designed in.
     pub fn dial_tint(&self, designed: Color) -> Tint {
         Tint::new(self.dial.color(), self.dial.sunray(), designed)
+    }
+
+    /// The colour of lettering engraved on a dark part that is not the
+    /// dial, such as a bezel's insert, given the one it was designed in.
+    /// It takes the chosen finish, but does not follow the dial's colour.
+    pub fn engraving(&self, designed: Color) -> Color {
+        self.lettering.metal().map_or(designed, |m| Color {
+            a: designed.a,
+            ..lerp(m.mid, m.light, 0.8)
+        })
     }
 
     /// The colour of lettering, given the one the face was designed in.
@@ -470,43 +541,55 @@ impl<Message> canvas::Program<Message> for WatchFace<'_, Message> {
         bounds: Rectangle,
         _cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
+        // iced can fall back to tiny-skia even after a GPU was detected.
+        // Its shader primitive is a no-op, so draw the full vector ground.
+        let fallback;
+        let ctx = if self.ctx.traced && matches!(renderer, Renderer::Secondary(_)) {
+            fallback = Context {
+                traced: false,
+                ..self.ctx.clone()
+            };
+            &fallback
+        } else {
+            &self.ctx
+        };
         let dial = self
             .dial
             .draw(renderer, bounds.size(), |f| match self.kind {
-                FaceKind::Email => email::draw_dial(f, &self.ctx),
-                FaceKind::Grande => grand::draw_dial(f, &self.ctx),
-                FaceKind::Opaline => opaline::draw_dial(f, &self.ctx),
-                FaceKind::Quantieme => quantieme::draw_dial(f, &self.ctx),
-                FaceKind::Nuit => nuit::draw_dial(f, &self.ctx),
-                FaceKind::Aviateur => aviateur::draw_dial(f, &self.ctx),
-                FaceKind::Guilloche => guilloche::draw_dial(f, &self.ctx),
-                FaceKind::Bauhaus => bauhaus::draw_dial(f, &self.ctx),
-                FaceKind::Octogone => octogone::draw_dial(f, &self.ctx),
-                FaceKind::Plongeur => plongeur::draw_dial(f, &self.ctx),
+                FaceKind::Email => email::draw_dial(f, ctx),
+                FaceKind::Grande => grand::draw_dial(f, ctx),
+                FaceKind::Opaline => opaline::draw_dial(f, ctx),
+                FaceKind::Quantieme => quantieme::draw_dial(f, ctx),
+                FaceKind::Nuit => nuit::draw_dial(f, ctx),
+                FaceKind::Aviateur => aviateur::draw_dial(f, ctx),
+                FaceKind::Guilloche => guilloche::draw_dial(f, ctx),
+                FaceKind::Bauhaus => bauhaus::draw_dial(f, ctx),
+                FaceKind::Octogone => octogone::draw_dial(f, ctx),
+                FaceKind::Plongeur => plongeur::draw_dial(f, ctx),
             });
         let mut moving = Frame::new(renderer, bounds.size());
         match self.kind {
-            FaceKind::Email => email::draw_moving(&mut moving, &self.ctx),
-            FaceKind::Grande => grand::draw_moving(&mut moving, &self.ctx),
-            FaceKind::Opaline => opaline::draw_moving(&mut moving, &self.ctx),
-            FaceKind::Quantieme => quantieme::draw_moving(&mut moving, &self.ctx),
-            FaceKind::Nuit => nuit::draw_moving(&mut moving, &self.ctx),
-            FaceKind::Aviateur => aviateur::draw_moving(&mut moving, &self.ctx),
-            FaceKind::Guilloche => guilloche::draw_moving(&mut moving, &self.ctx),
-            FaceKind::Bauhaus => bauhaus::draw_moving(&mut moving, &self.ctx),
-            FaceKind::Octogone => octogone::draw_moving(&mut moving, &self.ctx),
-            FaceKind::Plongeur => plongeur::draw_moving(&mut moving, &self.ctx),
+            FaceKind::Email => email::draw_moving(&mut moving, ctx),
+            FaceKind::Grande => grand::draw_moving(&mut moving, ctx),
+            FaceKind::Opaline => opaline::draw_moving(&mut moving, ctx),
+            FaceKind::Quantieme => quantieme::draw_moving(&mut moving, ctx),
+            FaceKind::Nuit => nuit::draw_moving(&mut moving, ctx),
+            FaceKind::Aviateur => aviateur::draw_moving(&mut moving, ctx),
+            FaceKind::Guilloche => guilloche::draw_moving(&mut moving, ctx),
+            FaceKind::Bauhaus => bauhaus::draw_moving(&mut moving, ctx),
+            FaceKind::Octogone => octogone::draw_moving(&mut moving, ctx),
+            FaceKind::Plongeur => plongeur::draw_moving(&mut moving, ctx),
         }
         // Date discs turn between the dial and the hands, each seen only
         // through its aperture.
         let size = bounds.size();
         let discs = match self.kind {
-            FaceKind::Email => email::date_discs(size, &self.ctx),
-            FaceKind::Quantieme => quantieme::date_discs(size, &self.ctx),
-            FaceKind::Aviateur => aviateur::date_discs(size, &self.ctx),
-            FaceKind::Guilloche => guilloche::date_discs(size, &self.ctx),
-            FaceKind::Octogone => octogone::date_discs(size, &self.ctx),
-            FaceKind::Plongeur => plongeur::date_discs(size, &self.ctx),
+            FaceKind::Email => email::date_discs(size, ctx),
+            FaceKind::Quantieme => quantieme::date_discs(size, ctx),
+            FaceKind::Aviateur => aviateur::date_discs(size, ctx),
+            FaceKind::Guilloche => guilloche::date_discs(size, ctx),
+            FaceKind::Octogone => octogone::date_discs(size, ctx),
+            FaceKind::Plongeur => plongeur::date_discs(size, ctx),
             FaceKind::Grande | FaceKind::Opaline | FaceKind::Nuit | FaceKind::Bauhaus => Vec::new(),
         };
         let mut layers = vec![dial];
@@ -517,5 +600,49 @@ impl<Message> canvas::Program<Message> for WatchFace<'_, Message> {
         }
         layers.push(moving.into_geometry());
         layers
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn case_ids_round_trip() {
+        for case in CaseMetal::ALL
+            .into_iter()
+            .chain([CaseMetal::Custom([1, 127, 254])])
+        {
+            assert_eq!(CaseMetal::from_id(&case.id()), Some(case));
+        }
+        for invalid in ["#123", "#abcdef00", "#GG0000", "#+12345", "123456"] {
+            assert_eq!(CaseMetal::from_id(invalid), None);
+        }
+    }
+
+    /// Blasting a metal dulls it without changing its colour.
+    #[test]
+    fn a_matte_metal_keeps_its_colour() {
+        use super::super::common::luminance;
+        let (polished, matte) = (YELLOW_GOLD, YELLOW_GOLD.matted(1.0));
+        assert_eq!(YELLOW_GOLD.matted(0.0), polished);
+        assert_eq!(matte.mid, polished.mid);
+        assert!(matte.polish < 0.2);
+        assert!(luminance(matte.light) < luminance(polished.light));
+        assert!(luminance(matte.dark) > luminance(polished.dark));
+    }
+
+    /// Dark cases leave hands and indices in the designed metal.
+    #[test]
+    fn black_cases_keep_the_designed_furniture() {
+        for case in CaseMetal::ALL {
+            let black = matches!(
+                case,
+                CaseMetal::BlackSteel | CaseMetal::MatteBlackSteel | CaseMetal::MidnightBlue
+            );
+            if let Some(metal) = case.metal() {
+                assert_eq!(metal.blackened(), black, "{case}");
+            }
+        }
     }
 }

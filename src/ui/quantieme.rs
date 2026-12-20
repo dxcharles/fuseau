@@ -16,6 +16,7 @@ use iced::{Color, Point, Size};
 use super::common::*;
 use super::face::Context;
 use super::fonts;
+use super::traced::{Ground, Shape};
 use crate::complications::{RESERVE_HOURS, outsize_date_step, power_reserve};
 
 const SILVER_CENTER: Color = rgb(0xEE, 0xEC, 0xE6);
@@ -44,18 +45,23 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     let g = Geom::new(frame.size()).tinted(ctx.dial_tint(SILVER_CENTER));
     let r = g.dial;
 
-    draw_case(frame, &g, case);
-    radial_disc(
-        frame,
-        g.c,
-        r,
-        g.tint.of(SILVER_EDGE),
-        g.tint.of(SILVER_CENTER),
-    );
+    if !ctx.traced {
+        draw_case(frame, &g, case);
+        radial_disc(
+            frame,
+            g.c,
+            r,
+            g.tint.of(SILVER_EDGE),
+            g.tint.of(SILVER_CENTER),
+        );
+    }
     sunburst(frame, g.c, r, &g.tint);
-    inner_shadow(frame, g.c, r, r * 0.008, 0.10);
+    if !ctx.traced {
+        inner_shadow(frame, g.c, r, r * 0.008, 0.10);
+        subsurface(frame, g.c, r, g.tint.of(SILVER_CENTER), ctx.subsurface);
+    }
 
-    draw_time_dial(frame, &g, case, ctx.print(PRINT));
+    draw_time_dial(frame, &g, ctx.furniture_metal(ROSE_GOLD), ctx.print(PRINT));
     draw_outsize_date(frame, &g, case);
     draw_reserve_scale(frame, &g, ctx.print(PRINT));
     day_night_aperture(
@@ -67,7 +73,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     );
 }
 
-fn draw_time_dial(frame: &mut Frame, g: &Geom, case: Metal, print: Color) {
+fn draw_time_dial(frame: &mut Frame, g: &Geom, indices: Metal, print: Color) {
     let r = g.dial;
     let c = g.at(0.0, TIME_Y);
     let t = r * TIME_R;
@@ -95,7 +101,7 @@ fn draw_time_dial(frame: &mut Frame, g: &Geom, case: Metal, print: Color) {
         } else {
             (t * 0.15, t * 0.040)
         };
-        applied_baton(frame, c, t * 0.76, a, len, w, case);
+        applied_baton(frame, c, t * 0.76, a, len, w, indices);
     }
 
     label(
@@ -271,7 +277,7 @@ fn draw_reserve_scale(frame: &mut Frame, g: &Geom, print: Color) {
 }
 
 pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
-    let hands = ctx.hand_metal(ctx.case_metal(ROSE_GOLD));
+    let hands = ctx.hand_metal(ctx.furniture_metal(ROSE_GOLD));
     let g = Geom::new(frame.size());
     let r = g.dial;
     let a = &ctx.angles;
@@ -290,6 +296,7 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     };
     metal_hand(
         frame,
+        ctx.subsurface,
         pc,
         r,
         0.005,
@@ -304,6 +311,7 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let ss = r * SECONDS_R;
     with_shadow(
         frame,
+        ctx.subsurface,
         sc,
         r,
         0.006,
@@ -330,12 +338,37 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         head_len: t * 0.28,
         tail: t * 0.14,
     };
-    metal_hand(frame, tc, r, 0.012, a.hour as f32, hands, |f, c, lit| {
-        hour.draw(f, c, lit)
-    });
-    metal_hand(frame, tc, r, 0.018, a.minute as f32, hands, |f, c, lit| {
-        minute.draw(f, c, lit)
-    });
+    metal_hand(
+        frame,
+        ctx.subsurface,
+        tc,
+        r,
+        0.012,
+        a.hour as f32,
+        hands,
+        |f, c, lit| hour.draw(f, c, lit),
+    );
+    metal_hand(
+        frame,
+        ctx.subsurface,
+        tc,
+        r,
+        0.018,
+        a.minute as f32,
+        hands,
+        |f, c, lit| minute.draw(f, c, lit),
+    );
     draw_metal_cap(frame, tc, t * 0.05, hands);
     draw_glare(frame, &g);
+}
+
+/// The case and the dial's ground, for the ray-traced renderer.
+pub fn ground(ctx: &Context) -> Ground {
+    let tint = ctx.dial_tint(SILVER_CENTER);
+    Ground {
+        case: ctx.case_metal(ROSE_GOLD),
+        edge: tint.of(SILVER_EDGE),
+        centre: tint.of(SILVER_CENTER),
+        shape: Shape::Round,
+    }
 }

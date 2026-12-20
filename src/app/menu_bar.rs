@@ -6,6 +6,10 @@ use iced::widget::pin;
 
 /// Height of the row, for sliding it and telling whether the pointer is on it.
 const HEIGHT: f32 = 78.0;
+/// What a second line of sliders adds, where one line can't hold them.
+const SECOND_LINE: f32 = 18.0;
+/// The narrowest window whose row has room for the settings.
+pub(super) const FULL: f32 = 1320.0;
 /// A hidden row comes back when the pointer is this close to the top edge.
 const EDGE: f32 = 20.0;
 /// The row stays this long after the pointer leaves it.
@@ -42,12 +46,17 @@ impl Reveal {
         }
     }
 
-    /// The pointer moved to `y`, or left the window (None).
-    pub(super) fn pointer(&mut self, y: Option<f32>, now: Instant) {
+    /// The pointer moved to `y`, or left the window (None). A `tall` row
+    /// may have a second line.
+    pub(super) fn pointer(&mut self, y: Option<f32>, tall: bool, now: Instant) {
         if self.pressed {
             return;
         }
-        let depth = if self.slide > 0.0 { HEIGHT } else { EDGE };
+        let depth = match (self.slide > 0.0, tall) {
+            (false, _) => EDGE,
+            (true, false) => HEIGHT,
+            (true, true) => HEIGHT + SECOND_LINE,
+        };
         let over = y.is_some_and(|y| y < depth);
         // Merely crossing the edge on the way to a watch earns no stay;
         // overshooting into the title bar does.
@@ -121,7 +130,7 @@ impl App {
     }
 
     /// The row as a layer over the watches, wherever it has slid to.
-    pub(super) fn floating_menu(&self) -> Element<'_, Message> {
+    pub(super) fn floating_menu(&self, width: f32) -> Element<'_, Message> {
         let slide = self.reveal.slide;
         if !self.settings.auto_hide || slide <= 0.0 {
             return space().into();
@@ -129,13 +138,32 @@ impl App {
         let eased = slide * slide * (3.0 - 2.0 * slide);
         // Solid, even on a see-through window: watches lie beneath it.
         let background = self.palette().background;
-        pin(opaque(self.menu_row(Some(background.into()))))
+        let height = if self.second_line(width) {
+            HEIGHT + SECOND_LINE
+        } else {
+            HEIGHT
+        };
+        pin(opaque(self.menu_row(Some(background.into()), width)))
             .width(Fill)
-            .y((eased - 1.0) * HEIGHT)
+            .y((eased - 1.0) * height)
             .into()
     }
 
-    pub(super) fn menu_row(&self, background: Option<Background>) -> Element<'_, Message> {
+    /// The sliders go on a line of their own until the window is wide
+    /// enough to hold everything in one.
+    fn second_line(&self, width: f32) -> bool {
+        self.settings.full_menu && (FULL..self.full_menu_width()).contains(&width)
+    }
+
+    pub(super) fn full_menu_width(&self) -> f32 {
+        if self.see_through { 1800. } else { 1640. }
+    }
+
+    pub(super) fn menu_row(
+        &self,
+        background: Option<Background>,
+        width: f32,
+    ) -> Element<'_, Message> {
         let p = self.palette();
         let (search, settings) = if cfg!(target_os = "macos") {
             ("⌘K", "Settings  ⌘,")
@@ -149,29 +177,51 @@ impl App {
                 .color(p.label),
             space::horizontal(),
         ]
-        .spacing(14)
+        .spacing(if self.settings.full_menu && width >= FULL {
+            10
+        } else {
+            14
+        })
         .align_y(Center)
-        .padding([18, 36]);
-        if self.settings.full_menu {
-            let name = |label| text(label).size(13).color(p.muted);
+        .padding(iced::Padding {
+            top: 18.0,
+            bottom: if self.second_line(width) { 6.0 } else { 18.0 },
+            ..iced::Padding::from([0, if width < 380. { 12 } else { 36 }])
+        });
+        let name = |label| text(label).size(13).color(p.muted);
+        let levels = |slider: f32| {
+            let mut levels = row![
+                name("Roughness"),
+                self.matte_setting().width(slider),
+                name("Softness"),
+                self.subsurface_setting().width(slider),
+            ]
+            .spacing(10)
+            .align_y(Center);
+            if self.see_through {
+                levels = levels
+                    .push(name("Opacity"))
+                    .push(self.opacity_setting().width(slider));
+            }
+            levels
+        };
+        // Keep the expanded preference when the window shrinks.
+        if self.settings.full_menu && width >= FULL {
             menu = menu
-                .push(name("Face for all:"))
+                .push(name("Face for all"))
                 .push(
                     self.face_setting()
                         .on_open(Message::MenuDropdown(true))
                         .on_close(Message::MenuDropdown(false)),
                 )
-                .push(name("Case for all:"))
+                .push(name("Case for all"))
                 .push(self.case_setting())
-                .push(name("Size:"))
+                .push(name("Size"))
                 .push(self.size_setting());
-            // Offered only where the renderer can actually show the desktop.
-            if self.see_through {
-                menu = menu
-                    .push(name("Opacity:"))
-                    .push(self.opacity_setting().width(90));
+            if !self.second_line(width) {
+                menu = menu.push(levels(84.0));
             }
-            menu = menu.push(name("Theme:")).push(
+            menu = menu.push(name("Theme")).push(
                 self.theme_setting()
                     .width(130)
                     .on_open(Message::MenuDropdown(true))
@@ -186,6 +236,18 @@ impl App {
                 Message::OpenSearch(SearchMode::Add),
             ))
             .push(settings_panel::gear_button(p, settings, self.settings_open));
+        let menu: Element<'_, Message> = if self.second_line(width) {
+            iced::widget::column![
+                menu,
+                container(levels(150.0))
+                    .align_right(Fill)
+                    .center_y(SECOND_LINE + 12.0)
+                    .padding(iced::Padding::from([0, 36]).bottom(12))
+            ]
+            .into()
+        } else {
+            menu.into()
+        };
         container(menu)
             .width(Fill)
             .style(move |_| container::Style {
@@ -215,16 +277,16 @@ mod tests {
         settle(&mut r, at(3000));
         assert_eq!(r.slide, 0.0);
         // Where the row would be is not enough while it is hidden…
-        r.pointer(Some(50.0), at(4000));
+        r.pointer(Some(50.0), false, at(4000));
         assert!(!r.wanted(at(4000)));
         // …the edge is, and then the whole row holds it.
-        r.pointer(Some(5.0), at(5000));
+        r.pointer(Some(5.0), false, at(5000));
         settle(&mut r, at(5000));
         assert_eq!(r.slide, 1.0);
-        r.pointer(Some(50.0), at(9000));
+        r.pointer(Some(50.0), false, at(9000));
         assert!(r.wanted(at(9000)));
         // It lingers once the pointer has gone.
-        r.pointer(Some(300.0), at(10000));
+        r.pointer(Some(300.0), false, at(10000));
         assert!(r.wanted(at(10900)));
         assert!(!r.wanted(at(11000)));
     }
@@ -234,13 +296,13 @@ mod tests {
         let t0 = Instant::now() + GREETING;
         let mut r = Reveal::new(t0 - GREETING);
         settle(&mut r, t0);
-        r.pointer(Some(5.0), t0);
+        r.pointer(Some(5.0), false, t0);
         r.step(true, Duration::from_millis(16));
-        r.pointer(Some(200.0), t0);
+        r.pointer(Some(200.0), false, t0);
         assert!(!r.wanted(t0));
         // Overshooting into the title bar does.
-        r.pointer(Some(5.0), t0);
-        r.pointer(None, t0);
+        r.pointer(Some(5.0), false, t0);
+        r.pointer(None, false, t0);
         assert!(r.wanted(t0));
     }
 
@@ -250,24 +312,24 @@ mod tests {
         let later = t0 + Duration::from_secs(60);
         let mut r = Reveal::new(t0 - GREETING);
         // A slider dragged with the pointer straying below the row.
-        r.pointer(Some(40.0), t0);
+        r.pointer(Some(40.0), false, t0);
         r.pressed(true);
-        r.pointer(Some(400.0), t0);
+        r.pointer(Some(400.0), false, t0);
         assert!(r.wanted(later));
         r.pressed(false);
-        r.pointer(Some(400.0), t0);
+        r.pointer(Some(400.0), false, t0);
         assert!(!r.wanted(later));
         // An open dropdown.
         r.dropdown(true, t0);
-        r.pointer(Some(200.0), t0);
+        r.pointer(Some(200.0), false, t0);
         assert!(r.wanted(later));
         r.dropdown(false, t0);
         assert!(!r.wanted(later));
         // A watch carried up to the edge doesn't call the row.
         settle(&mut r, later);
-        r.pointer(Some(200.0), later);
+        r.pointer(Some(200.0), false, later);
         r.pressed(true);
-        r.pointer(Some(5.0), later);
+        r.pointer(Some(5.0), false, later);
         assert!(!r.wanted(later));
     }
 }

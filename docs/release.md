@@ -5,13 +5,18 @@
 1. Check the author and committer addresses with `git log --all --format="%h %ae %ce"`. Set a [GitHub noreply address](https://docs.github.com/en/account-and-profile/how-tos/email-preferences/setting-your-commit-email-address) in the publishing checkout before committing. Do not push the private development history to the public remote.
 2. Before changing visibility, inspect every branch, tag, issue and pull request. Review [Actions runs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs) and any retained downloads. With an authenticated GitHub CLI, use `gh run list --repo OWNER/REPO --limit 100`, then `gh run view RUN_ID --repo OWNER/REPO --log` and `gh run download RUN_ID --repo OWNER/REPO --dir PATH` for relevant runs. Keep downloaded files outside the checkout. Check for private paths, email addresses, tokens, signing materials and missing notices. Do not execute old artifacts to inspect them.
 3. Require passing formatting, Clippy, all-target tests, release builds and a RustSec audit for the candidate. The CI workflow tests all three operating systems. It uploads unsigned test packages for seven days. It does not publish releases: the Release workflow does, when a version tag is pushed.
-4. Confirm that the README images render, the animation plays and the build matches the gallery. Check the attribution files in every package. Review DEPENDENCIES.txt against the actual target, including upstream notices and source links.
+4. Confirm that the gallery, detail, dial and [case picker](case-picker.png) screenshots render in the README, the animation plays and the build matches the images. The [rendering instructions](../README.md#running-the-tests-and-rendering-the-gallery) cover each screenshot. Check the attribution files in every package, including the Poly Haven room credits. Review DEPENDENCIES.txt against the actual target, including upstream notices and source links.
 
 ## Native smoke test
 
 On each target, start with a fresh directory in `FUSEAU_CONFIG_DIR`. Test the default renderer and `ICED_BACKEND=tiny-skia`. Check the following in a desktop session.
 
 - Add Kathmandu, change a face, reorder, cancel a drag with Escape and undo a removal. Restart and verify persistence.
+- Scroll the editor controls and check that **Done** stays visible at the bottom of the panel. Verify that Enter returns to the grid. In city search and the hex field, Enter should submit the input and leave the editor open.
+- Open the editor and choose **Midnight Blue**. Open the **+** under **Case**, drag both color controls and cancel with Escape. Check that Midnight Blue remains selected. Apply a different hex color to one watch, restart and verify the color. Repeat at the minimum window size.
+- In the gear panel, choose **Case → +** and **Apply to all**. Confirm all cases match, then choose **Undo** and check that individual finishes return.
+- Check that **Watch hover menu** starts off. Turn it on, hover over a watch and change a finish. Verify that **Edit** still opens the full editor, then restart and check that the preference persists.
+- With GPU rendering, enable **Ray-traced lighting** and change the **Environment** and case roughness. Check the custom color preview. With software rendering, confirm that the cases still show their colors and the ray-tracing controls are hidden.
 - Watch the seconds advance for at least a minute. Scroll the first watch off screen. Check animation while the search overlay is open and after minimizing and restoring.
 - Confirm the tourbillon moves continuously. Compare idle CPU with and without Grande Complication at the same grid size and display refresh rate.
 - Check the transparency control, scaling on a second display, and local time after sleep and wake. On Linux try both X11 and Wayland. On macOS test ⌘K.
@@ -30,11 +35,11 @@ Look in `target/dist`. The portable ZIP or tarball contains the binary and notic
 
 ### Publishing on GitHub
 
-Pushing a tag that matches the version in Cargo.toml, such as `v0.1.27`, runs the Release workflow. It tests, builds and packages on Windows, macOS and Linux, then creates a GitHub release for the tag with the packages and a `SHA256SUMS.txt`. These builds are unsigned, and the unsigned MSIX is left out because it cannot be installed. The macOS build is for Apple Silicon.
+Choose an unused version, update `Cargo.toml` and `Cargo.lock`, and commit the tested revision before tagging it. Update any README notes about features available only from source. The Release workflow checks that the tag matches the manifest, tests, builds and packages on Windows, macOS and Linux, then creates a GitHub release with the packages and a `SHA256SUMS.txt`. These builds are unsigned, and the unsigned MSIX is left out because it cannot be installed. The macOS build is for Apple Silicon.
 
 ```sh
-git tag -a v0.1.27 -m "Fuseau 0.1.27"
-git push origin v0.1.27
+version=$(cargo metadata --locked --no-deps --format-version 1 | python -c 'import json, sys; print(json.load(sys.stdin)["packages"][0]["version"])')
+git tag -a "v$version" -m "Fuseau $version" && git push origin "v$version"
 ```
 
 To publish signed packages, build and sign them as described below and attach them to the release by hand.

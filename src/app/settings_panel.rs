@@ -8,15 +8,14 @@ use iced::widget::{
 use iced::{Point, Rectangle, Renderer};
 
 impl App {
-    /// One face for every watch; "Mixed" while some watch has its own.
+    /// Show the effective face, including individual choices.
     pub(super) fn face_setting(
         &self,
     ) -> pick_list::PickList<'_, FaceKind, &'static [FaceKind], FaceKind, Message> {
-        let mixed = self.settings.home_face.is_some()
-            || self.settings.watches.iter().any(|w| w.face.is_some());
+        let mixed = self.watches.iter().any(|w| w.face != self.home.face);
         face_picker(
             self.palette(),
-            (!mixed).then(|| Self::global_face(&self.settings)),
+            (!mixed).then_some(self.home.face),
             Message::SetGlobalFace,
             Look::Panel,
         )
@@ -24,18 +23,13 @@ impl App {
         .width(190)
     }
 
-    /// One case for every watch; no dot is ringed while some watch has its
-    /// own.
+    /// Ring a dot only when all watches use the same case option.
     pub(super) fn case_setting(&self) -> Element<'_, Message> {
-        let mixed = self.settings.home_case.is_some()
-            || self.settings.watches.iter().any(|w| w.case.is_some());
-        swatches(
+        let mixed = self.watches.iter().any(|w| w.case != self.home.case);
+        case_swatches(
             self.palette(),
-            "Case",
-            &CaseMetal::ALL,
-            |c| (c.name(), c.metal()),
-            (!mixed).then(|| Self::global_case(&self.settings)),
-            Message::SetGlobalCase,
+            (!mixed).then_some(self.home.case),
+            CaseTarget::All,
             Look::Panel,
         )
     }
@@ -69,12 +63,56 @@ impl App {
             .width(190)
     }
 
-    pub(super) fn settings_view(&self) -> Element<'_, Message> {
+    pub(super) fn matte_setting(&self) -> slider::Slider<'_, f32, Message> {
+        slider(0.0..=1.0, self.home.matte, Message::SetMatte)
+            .on_release(Message::LookChosen)
+            .step(0.01_f32)
+            .width(190)
+    }
+
+    pub(super) fn subsurface_setting(&self) -> slider::Slider<'_, f32, Message> {
+        slider(0.0..=1.0, self.home.subsurface, Message::SetSubsurface)
+            .on_release(Message::LookChosen)
+            .step(0.01_f32)
+            .width(190)
+    }
+
+    pub(super) fn settings_view(&self, bounds: iced::Size) -> Element<'_, Message> {
         let p = self.palette();
         let mut content = column![
             heading(p, "All watches"),
+            text(format!(
+                "Each change below replaces that setting on all {} watches. You can undo the last change.",
+                self.watches.len() + 1
+            ))
+            .size(12)
+            .color(p.muted),
             setting(p, "Face", self.face_setting()),
-            setting(p, "Case", self.case_setting()),
+            setting(
+                p,
+                if self.watches.iter().any(|w| w.case != self.home.case) {
+                    if bounds.width < 390. { "Case\nMixed" } else { "Case · Mixed" }
+                } else {
+                    "Case"
+                },
+                self.case_setting()
+            ),
+            level_setting(
+                p,
+                "Case roughness",
+                self.home.matte,
+                self.watches.iter().any(|w| w.matte != self.home.matte),
+                self.matte_setting()
+            ),
+            level_setting(
+                p,
+                "Dial softness",
+                self.home.subsurface,
+                self.watches
+                    .iter()
+                    .any(|w| w.subsurface != self.home.subsurface),
+                self.subsurface_setting()
+            ),
             setting(p, "Size", self.size_setting()),
             space().height(6),
             heading(p, "Window"),
@@ -83,7 +121,13 @@ impl App {
         .spacing(12);
         // Offered only where the renderer can actually show the desktop.
         if self.see_through {
-            content = content.push(setting(p, "Opacity", self.opacity_setting()));
+            content = content.push(level_setting(
+                p,
+                "Opacity",
+                self.opacity(),
+                false,
+                self.opacity_setting(),
+            ));
         }
         let switch = |on: bool, message: fn(bool) -> Message| {
             button(switch_track(p, on))
@@ -91,7 +135,34 @@ impl App {
                 .padding([4, 0])
                 .style(|_, _| button::Style::default())
         };
+        // Offered only where there is a GPU to trace with.
+        if self.gpu {
+            content = content.push(setting(
+                p,
+                "Ray-traced lighting",
+                switch(self.settings.ray_traced, Message::SetRayTraced),
+            ));
+            if self.settings.ray_traced {
+                content = content.push(setting(
+                    p,
+                    "Environment",
+                    styled_pick_list(
+                        p,
+                        &traced::Room::ALL[..],
+                        Some(self.room()),
+                        Message::SetRoom,
+                        Look::Panel,
+                    )
+                    .width(190),
+                ));
+            }
+        }
         let content = content
+            .push(setting(
+                p,
+                "Watch hover menu",
+                switch(self.settings.hover_menu, Message::SetHoverMenu),
+            ))
             .push(setting(
                 p,
                 "Full menu bar",
@@ -102,8 +173,25 @@ impl App {
                 "Auto-hide menu",
                 switch(self.settings.auto_hide, Message::SetAutoHide),
             ));
+        let content = if self.settings.full_menu && bounds.width < menu_bar::FULL {
+            content.push(
+                text("Widen the window to show the controls in the menu.")
+                    .size(12)
+                    .color(p.muted),
+            )
+        } else {
+            content
+        };
+        // Last, and apart: it undoes everything above at once.
+        let content = content.push(space().height(6)).push(
+            row![
+                space::horizontal(),
+                chip(p, "Reset shared settings", Message::ResetSettings),
+            ]
+            .align_y(Center),
+        );
         let panel = container(scrollable(container(content).padding([18, 22])))
-            .width(370)
+            .width(388)
             .style(move |_| container::Style {
                 background: Some(p.panel.into()),
                 border: Border {
@@ -126,7 +214,7 @@ impl App {
                     .align_x(Right)
                     .padding(iced::Padding {
                         top: 70.0,
-                        right: 36.0,
+                        right: if bounds.width < 450. { 12. } else { 36. },
                         bottom: 16.0,
                         left: 16.0,
                     }),
@@ -134,6 +222,30 @@ impl App {
             .on_press(Message::ToggleSettings),
         )
     }
+}
+
+fn level_setting<'a>(
+    p: Palette,
+    name: &'a str,
+    value: f32,
+    mixed: bool,
+    slider: slider::Slider<'a, f32, Message>,
+) -> Element<'a, Message> {
+    let label = if mixed {
+        "Mixed".to_owned()
+    } else {
+        format!("{:.0}%", value * 100.)
+    };
+    row![
+        column![
+            text(name).size(13).color(p.label),
+            text(label).size(12).color(p.muted)
+        ],
+        space::horizontal(),
+        slider.width(164)
+    ]
+    .align_y(Center)
+    .into()
 }
 
 fn heading(p: Palette, label: &str) -> Element<'_, Message> {

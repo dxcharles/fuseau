@@ -12,6 +12,15 @@
 
 use iced::window::Window;
 
+/// Whether iced draws with the GPU. `main::choose_renderer` has already
+/// named tiny-skia in ICED_BACKEND where there is no real GPU; with none
+/// named, iced starts with wgpu.
+pub fn gpu() -> bool {
+    std::env::var("ICED_BACKEND").map_or(true, |named| {
+        named.split(',').find(|b| !b.is_empty()) == Some("wgpu")
+    })
+}
+
 /// Whether a translucent background would show what is behind `window`.
 pub fn supported(window: &dyn Window) -> bool {
     // iced tries the renderers named in ICED_BACKEND in order; with none

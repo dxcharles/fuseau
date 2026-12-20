@@ -5,7 +5,7 @@ use iced::keyboard::{self, Key, key::Named};
 use iced::mouse;
 use iced::widget::{
     button, canvas, column, container, hover, mouse_area, opaque, overlay, pick_list, row,
-    scrollable, slider, space, stack, text, text_input, tooltip,
+    scrollable, shader, slider, space, stack, text, text_input, tooltip,
 };
 use iced::{
     Background, Border, Center, Color, Element, Fill, Right, Subscription, Task, Theme, Top, window,
@@ -21,14 +21,18 @@ use crate::time::{Reading, SmoothClock};
 use crate::ui::face::{CaseMetal, Context, DialColor, FaceKind, Finish, Metal, WatchFace};
 use crate::ui::fonts;
 use crate::ui::theme::{Palette, ThemeKind};
+use crate::ui::traced;
 
+mod case_picker;
+use case_picker::{CasePicker, CaseTarget, case_swatches};
+mod editor;
 mod menu_bar;
 mod settings_panel;
 
 const TOAST_DURATION: Duration = Duration::from_secs(8);
 /// How long the pointer rests on a watch before its controls appear, so
 /// they don't flash up while it merely passes over.
-const HOVER_DELAY: Duration = Duration::from_millis(800);
+const HOVER_DELAY: Duration = Duration::from_millis(1200);
 /// Controls already showing survive the pointer leaving for this long:
 /// a slip off the edge, or a trip into an open dropdown.
 const HOVER_GRACE: Duration = Duration::from_secs(1);
@@ -118,6 +122,10 @@ struct Watch {
     dial_color: DialColor,
     /// Show the date window where the face makes it optional.
     date: bool,
+    /// How matte the case is, 0..=1.
+    matte: f32,
+    /// How far light scatters beneath the dial, 0..=1.
+    subsurface: f32,
     /// South of the equator the moon waxes from the left.
     southern: bool,
     reading: Reading,
@@ -147,6 +155,8 @@ impl Watch {
             lettering: Finish::Original,
             dial_color: DialColor::Original,
             date: false,
+            matte: 0.0,
+            subsurface: 0.0,
             southern,
             reading,
             dial: canvas::Cache::new(),
@@ -169,6 +179,19 @@ pub enum SearchMode {
     Change(u64),
 }
 
+// Equal-height rows make this independent of the window height. The
+// selected row lands at the same fraction of the viewport as of the list.
+fn reveal_result(search: &Search) -> Task<Message> {
+    let last = search.results.len().saturating_sub(1).max(1);
+    iced::widget::operation::snap_to(
+        "city-results",
+        scrollable::RelativeOffset {
+            x: 0.0,
+            y: search.selected as f32 / last as f32,
+        },
+    )
+}
+
 struct Search {
     mode: SearchMode,
     query: String,
@@ -181,12 +204,58 @@ struct Drag {
     id: u64,
     /// Order before the drag, restored if it is cancelled.
     original: Vec<u64>,
+    moved: bool,
+}
+
+/// What a toast's Undo puts back.
+enum Undo {
+    /// A removed watch, at its position.
+    Watch(usize, Box<WatchConfig>),
+    /// The settings as they were before a reset.
+    Settings(Box<Settings>),
+    Shared(SharedField, Box<Settings>),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SharedField {
+    Face,
+    Case,
+    Matte,
+    Softness,
+}
+
+impl SharedField {
+    /// Restore just this field. A later explicit choice on an individual
+    /// watch wins, and the user may have reordered or renamed watches.
+    fn restore(self, settings: &mut Settings, before: Settings) {
+        macro_rules! restore {
+            ($key:ident, $home:ident) => {{
+                settings.$key = before.$key;
+                if settings.$home.is_none() {
+                    settings.$home = before.$home;
+                }
+                for w in &mut settings.watches {
+                    if w.$key.is_none()
+                        && let Some(old) = before.watches.iter().find(|old| old.id == w.id)
+                    {
+                        w.$key = old.$key.clone();
+                    }
+                }
+            }};
+        }
+        match self {
+            Self::Face => restore!(face, home_face),
+            Self::Case => restore!(case, home_case),
+            Self::Matte => restore!(matte, home_matte),
+            Self::Softness => restore!(subsurface, home_subsurface),
+        }
+    }
 }
 
 struct Toast {
     message: String,
-    /// Position and config of a removed watch, for Undo.
-    undo: Option<(usize, WatchConfig)>,
+    /// What Undo puts back.
+    undo: Option<Undo>,
     until: Instant,
 }
 
@@ -206,12 +275,20 @@ pub struct App {
     search: Option<Search>,
     toast: Option<Toast>,
     drag: Option<Drag>,
+    /// Index zero represents home. Move operations follow the edited watch.
+    editing: Option<usize>,
+    case_picker: Option<CasePicker>,
+    preview: canvas::Cache,
+    added: Option<(u64, Instant)>,
+    pending_level: Option<(SharedField, Box<Settings>)>,
     hover: Option<Hover>,
     /// Built from the theme setting; kept so it isn't rebuilt every frame.
     theme: Theme,
     /// The renderer can show the desktop through the window. False until
     /// the window has opened and been asked.
     see_through: bool,
+    /// iced draws with the GPU, so the ray-traced renderer can run.
+    gpu: bool,
     settings_open: bool,
     /// The menu row, when it hides itself.
     reveal: menu_bar::Reveal,
@@ -239,6 +316,12 @@ pub enum Message {
     Stir(Option<u64>),
     /// Left button released anywhere.
     DragEnd,
+    CancelDrag,
+    Edit(usize),
+    EditCurrent,
+    Done,
+    StepEditor(i32),
+    ImproveContrast(Option<u64>),
     ResetHome,
     SetGlobalFace(FaceKind),
     SetTheme(ThemeKind),
@@ -246,6 +329,11 @@ pub enum Message {
     SetGlobalCase(CaseMetal),
     /// Set one watch's case metal (None: the home watch).
     SetWatchCase(Option<u64>, CaseMetal),
+    OpenCasePicker(CaseTarget),
+    PickHue(f32),
+    PickTone(f32, f32),
+    CaseHex(String),
+    ApplyCase,
     /// Set the finish of one watch's hands (None: the home watch).
     SetWatchHands(Option<u64>, Finish),
     /// Set the finish of one watch's dial lettering (None: the home watch).
@@ -265,12 +353,28 @@ pub enum Message {
     SetOpacity(f32),
     /// …saved once it is let go.
     OpacityChosen,
+    /// Light scattered beneath the dials while the slider is dragged…
+    SetSubsurface(f32),
+    /// How matte the cases are while the slider is dragged…
+    SetMatte(f32),
+    /// One watch's own levels (None: the home watch) while dragged…
+    SetWatchMatte(Option<u64>, f32),
+    SetWatchSubsurface(Option<u64>, f32),
+    /// …any of them saved once it is let go.
+    LookChosen,
     /// Open or close the settings panel.
     ToggleSettings,
+    /// Light the cases and dials by ray tracing.
+    SetRayTraced(bool),
+    /// Put every shared setting back to its default; the clocks stay.
+    ResetSettings,
+    /// The room the ray-traced cases mirror.
+    SetRoom(traced::Room),
     /// Let the menu row hide itself.
     SetAutoHide(bool),
     /// Show every setting in the menu row, or only the gear.
     SetFullMenu(bool),
+    SetHoverMenu(bool),
     /// A dropdown in the menu row opened or closed.
     MenuDropdown(bool),
     /// Left button pressed anywhere (followed while the menu hides itself).
@@ -320,9 +424,16 @@ impl App {
             search: None,
             toast: None,
             drag: None,
+            editing: None,
+            case_picker: None,
+            preview: canvas::Cache::new(),
+            added: None,
+            pending_level: None,
             hover: None,
             theme,
             see_through: false,
+            // Headless tests draw on the CPU.
+            gpu: cfg!(not(test)) && crate::transparency::gpu(),
             settings_open: false,
             reveal: menu_bar::Reveal::new(Instant::now()),
         };
@@ -367,6 +478,8 @@ impl App {
             lettering: lettering(settings.home_lettering.as_deref()),
             dial_color: dial_color(settings.home_dial.as_deref()),
             date: settings.home_date,
+            matte: level(settings.home_matte.unwrap_or(settings.matte)),
+            subsurface: level(settings.home_subsurface.unwrap_or(settings.subsurface)),
             ..Watch::new(None, title, tz, face, southern, now, local_tz)
         }
     }
@@ -385,14 +498,37 @@ impl App {
         FaceKind::from_id(&settings.face).unwrap_or(FaceKind::Email)
     }
 
-    /// The controls over a watch were used: keep them up.
-    fn touch(&mut self) {
-        if let Some(h) = &mut self.hover {
-            h.active = self.last_frame;
+    fn shared_undo(&mut self, field: SharedField, before: Box<Settings>) {
+        let name = match field {
+            SharedField::Case => "Case",
+            SharedField::Face => "Face",
+            SharedField::Matte => "Case roughness",
+            SharedField::Softness => "Dial softness",
+        };
+        self.toast = Some(Toast {
+            message: format!("{name} applied to all watches"),
+            undo: Some(Undo::Shared(field, before)),
+            until: self.last_frame + TOAST_DURATION,
+        });
+    }
+
+    fn start_level(&mut self, field: SharedField) {
+        if self
+            .pending_level
+            .as_ref()
+            .is_none_or(|(current, _)| *current != field)
+        {
+            self.pending_level = Some((field, Box::new(self.settings.clone())));
         }
     }
 
-    /// Recreate on-screen watches from settings.
+    fn cancel_drag(&mut self) {
+        self.reveal.pressed(false);
+        if let Some(drag) = self.drag.take() {
+            self.reorder(&drag.original);
+        }
+    }
+
     fn rebuild(&mut self) {
         self.home = Self::make_home(&self.settings, &self.local_tz, self.now);
         self.watches = self
@@ -413,6 +549,8 @@ impl App {
                     lettering: lettering(w.lettering.as_deref()),
                     dial_color: dial_color(w.dial.as_deref()),
                     date: w.date,
+                    matte: level(w.matte.unwrap_or(self.settings.matte)),
+                    subsurface: level(w.subsurface.unwrap_or(self.settings.subsurface)),
                     ..Watch::new(
                         Some(w.id),
                         title,
@@ -447,6 +585,11 @@ impl App {
     fn persist(&mut self) {
         if self.read_only {
             self.warn_read_only();
+            return;
+        }
+        // The UI tests simulate edits concurrently. Only Settings tests
+        // exercise disk I/O, using their own temporary files.
+        if cfg!(test) {
             return;
         }
         if let Err(e) = self.settings.save() {
@@ -484,6 +627,42 @@ impl App {
         }
     }
 
+    /// The ray-traced renderer is chosen, and can run.
+    fn ray_traced(&self) -> bool {
+        self.gpu && self.settings.ray_traced
+    }
+
+    /// The settings were replaced wholesale: save them, and bring the
+    /// window and the watches into line.
+    fn apply_settings(&mut self) {
+        self.theme = Self::theme_kind(&self.settings).iced_theme();
+        self.reveal = menu_bar::Reveal::new(self.last_frame);
+        self.persist();
+        self.rebuild();
+    }
+
+    /// The room the ray-traced cases mirror.
+    fn room(&self) -> traced::Room {
+        traced::Room::from_id(&self.settings.room).unwrap_or_default()
+    }
+
+    /// What the ray-traced renderer draws beneath watch `w`'s canvas;
+    /// None while the faces draw their own cases and dials.
+    fn traced_scene(&self, w: &Watch) -> Option<traced::Scene> {
+        self.ray_traced().then(|| {
+            let ground = w.face.ground(&self.context(w));
+            traced::Scene::new(w.id, ground, w.subsurface, self.room())
+        })
+    }
+
+    /// The watch on screen with this id (None: the home watch).
+    fn watch_mut(&mut self, id: Option<u64>) -> Option<&mut Watch> {
+        match id {
+            None => Some(&mut self.home),
+            Some(_) => self.watches.iter_mut().find(|w| w.id == id),
+        }
+    }
+
     /// Backing for text on a see-through window, so it stays readable
     /// whatever lies behind: the background colour, nearly solid. None
     /// while the window is opaque.
@@ -503,6 +682,54 @@ impl App {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        // Keep application shortcuts (especially arrow keys in the hex field)
+        // from changing the watch underneath the dialog.
+        if self.case_picker.is_some() {
+            match message {
+                Message::CloseSearch => {
+                    self.case_picker = None;
+                    return Task::none();
+                }
+                Message::StepEditor(_)
+                | Message::EditCurrent
+                | Message::OpenSearch(_)
+                | Message::ToggleSettings => return Task::none(),
+                _ => {}
+            }
+        }
+        // The editor's larger canvas has a separate cache from the grid.
+        if self.editing.is_some()
+            && self.case_picker.is_none()
+            && !matches!(
+                message,
+                Message::Frame(_)
+                    | Message::Pointer(_)
+                    | Message::PointerDown
+                    | Message::DragEnd
+                    | Message::Stir(_)
+                    | Message::Leave(_)
+                    | Message::DragOver(_)
+            )
+        {
+            self.preview.clear();
+        }
+        // A reset Undo is valid across edits to individual watches. A
+        // subsequent shared change takes precedence over the old reset.
+        if matches!(
+            message,
+            Message::SetTheme(_)
+                | Message::SetRoom(_)
+                | Message::SetSize(_)
+                | Message::SetRayTraced(_)
+                | Message::SetOpacity(_)
+                | Message::SetFullMenu(_)
+                | Message::SetHoverMenu(_)
+        ) && matches!(
+            self.toast.as_ref().and_then(|t| t.undo.as_ref()),
+            Some(Undo::Settings(_))
+        ) {
+            self.toast = None;
+        }
         match message {
             Message::Frame(at) => {
                 self.slide_menu(at, at.saturating_duration_since(self.last_frame));
@@ -523,14 +750,66 @@ impl App {
                     let key = w.face.dial_key(&w.reading, self.moon_age, w.southern);
                     if w.dial_key != key {
                         w.dial_key = key;
+                        self.preview.clear();
+                        if let Some(picker) = &self.case_picker {
+                            picker.dial.clear();
+                        }
                         w.dial.clear();
                     }
+                }
+                if self.added.is_some_and(|(_, until)| at >= until) {
+                    self.added = None;
                 }
                 if self.toast.as_ref().is_some_and(|t| at >= t.until) {
                     self.toast = None;
                 }
             }
+            Message::EditCurrent => {
+                if self.search.is_none() && !self.settings_open && self.editing.is_none() {
+                    let index = self
+                        .hover
+                        .filter(|h| h.left.is_none())
+                        .and_then(|h| self.watches.iter().position(|w| w.id == h.id))
+                        .map_or(0, |i| i + 1);
+                    return self.update(Message::Edit(index));
+                }
+            }
+            Message::Edit(index) => {
+                self.preview.clear();
+                self.reveal.dropdown(false, self.last_frame);
+                self.cancel_drag();
+                self.hover = None;
+                self.editing = Some(index.min(self.watches.len()));
+            }
+            Message::StepEditor(delta) => {
+                if let Some(index) = self.editing
+                    && self.search.is_none()
+                {
+                    let count = self.watches.len() as i32 + 1;
+                    self.editing = Some((index as i32 + delta).rem_euclid(count) as usize);
+                }
+            }
+            Message::Done => {
+                if self.search.is_none() && self.case_picker.is_none() {
+                    self.editing = None;
+                }
+            }
+            Message::ImproveContrast(id) => {
+                if let Some(w) = self.watch_mut(id) {
+                    let fix_hands = w.dark_hands();
+                    if w.lettering == Finish::Black {
+                        let _ = self.update(Message::SetWatchLettering(id, Finish::Original));
+                    }
+                    if fix_hands {
+                        return self.update(Message::SetWatchHands(id, Finish::Gold));
+                    }
+                }
+            }
             Message::OpenSearch(mode) => {
+                self.cancel_drag();
+                if mode == SearchMode::Add {
+                    self.editing = None;
+                }
                 self.settings_open = false;
                 self.reveal.dropdown(false, self.last_frame);
                 self.search = Some(Search {
@@ -544,17 +823,26 @@ impl App {
             Message::CloseSearch => {
                 // Esc cancels a drag first, then closes the search or the
                 // settings; only one of those is ever open.
-                if let Some(drag) = self.drag.take() {
-                    self.reorder(&drag.original);
+                if self.drag.is_some() {
+                    self.cancel_drag();
+                } else if self.search.is_some() {
+                    self.search = None;
                 } else if self.settings_open {
                     return self.update(Message::ToggleSettings);
                 } else {
-                    self.search = None;
+                    self.editing = None;
+                }
+            }
+            Message::CancelDrag => {
+                self.cancel_drag();
+                if self.pending_level.is_some() {
+                    return self.update(Message::LookChosen);
                 }
             }
             Message::DragStart(id) => {
                 self.drag = Some(Drag {
                     id,
+                    moved: false,
                     original: self.settings.watches.iter().map(|w| w.id).collect(),
                 });
             }
@@ -572,9 +860,10 @@ impl App {
             }
             Message::DragOver(target) => {
                 self.hover = Some(Hover::enter(self.hover, target, self.last_frame));
-                if let Some(drag) = &self.drag {
+                if let Some(drag) = &mut self.drag {
                     let order: Vec<u64> = self.settings.watches.iter().map(|w| w.id).collect();
                     if let Some(order) = drag_order(&order, drag.id, target) {
+                        drag.moved = true;
                         self.reorder(&order);
                     }
                 }
@@ -585,6 +874,13 @@ impl App {
                     let now: Vec<u64> = self.settings.watches.iter().map(|w| w.id).collect();
                     if now != drag.original {
                         self.persist();
+                    } else if !drag.moved
+                        && self
+                            .hover
+                            .is_some_and(|h| h.left.is_none() && h.id == Some(drag.id))
+                        && let Some(index) = self.watches.iter().position(|w| w.id == Some(drag.id))
+                    {
+                        return self.update(Message::Edit(index + 1));
                     }
                 }
             }
@@ -593,6 +889,7 @@ impl App {
                     s.results = geo::db().search(&q, SEARCH_RESULTS);
                     s.selected = 0;
                     s.query = q;
+                    return reveal_result(s);
                 }
             }
             Message::SearchMove(delta) => {
@@ -601,6 +898,7 @@ impl App {
                 {
                     let n = s.results.len() as i32;
                     s.selected = (s.selected as i32 + delta).rem_euclid(n) as usize;
+                    return reveal_result(s);
                 }
             }
             Message::SearchSubmit => {
@@ -618,31 +916,40 @@ impl App {
                     return Task::none();
                 };
                 self.pick(search.mode, hit.city);
+                if search.mode == SearchMode::Add {
+                    return iced::widget::operation::snap_to_end("watches");
+                }
             }
             Message::Remove(id) => {
+                self.editing = None;
                 if let Some(idx) = self.settings.watches.iter().position(|w| w.id == id) {
                     let removed = self.settings.watches.remove(idx);
                     self.toast = Some(Toast {
                         message: format!("Removed {}", removed.city.name),
-                        undo: Some((idx, removed)),
+                        undo: Some(Undo::Watch(idx, Box::new(removed))),
                         until: self.last_frame + TOAST_DURATION,
                     });
                     self.persist();
                     self.rebuild();
                 }
             }
-            Message::Undo => {
-                if let Some(Toast {
-                    undo: Some((idx, config)),
-                    ..
-                }) = self.toast.take()
-                {
+            Message::Undo => match self.toast.take().and_then(|toast| toast.undo) {
+                Some(Undo::Watch(idx, config)) => {
                     let idx = idx.min(self.settings.watches.len());
-                    self.settings.watches.insert(idx, config);
+                    self.settings.watches.insert(idx, *config);
                     self.persist();
                     self.rebuild();
                 }
-            }
+                Some(Undo::Settings(before)) => {
+                    self.settings.replace_shared(*before);
+                    self.apply_settings();
+                }
+                Some(Undo::Shared(field, before)) => {
+                    field.restore(&mut self.settings, *before);
+                    self.apply_settings();
+                }
+                None => {}
+            },
             Message::Move(id, delta) => {
                 let list = &mut self.settings.watches;
                 if let Some(i) = list.iter().position(|w| w.id == id) {
@@ -651,6 +958,13 @@ impl App {
                         list.swap(i, j as usize);
                         self.persist();
                         self.rebuild();
+                        if self.editing.is_some() {
+                            self.editing = self
+                                .watches
+                                .iter()
+                                .position(|w| w.id == Some(id))
+                                .map(|i| i + 1);
+                        }
                     }
                 }
             }
@@ -663,6 +977,7 @@ impl App {
                 // Choosing closes the dropdown without another word.
                 self.reveal.dropdown(false, self.last_frame);
                 // "Match all": one face everywhere, overrides cleared.
+                self.shared_undo(SharedField::Face, Box::new(self.settings.clone()));
                 self.settings.face = face.id().into();
                 self.settings.home_face = None;
                 for w in &mut self.settings.watches {
@@ -678,10 +993,32 @@ impl App {
                 self.theme = theme.iced_theme();
                 self.persist();
             }
+            Message::OpenCasePicker(target) => {
+                self.cancel_drag();
+                self.hover = None;
+                let watch = self.picker_watch(target);
+                let color = watch.face.ground(&self.context(watch)).case.mid;
+                self.case_picker = Some(CasePicker::new(target, color));
+            }
+            Message::PickHue(_) | Message::PickTone(_, _) | Message::CaseHex(_) => {
+                if let Some(picker) = &mut self.case_picker {
+                    picker.change(message);
+                }
+            }
+            Message::ApplyCase => {
+                if let Some(picker) = &self.case_picker
+                    && let Some(case) = picker.valid_case()
+                {
+                    let action = picker.target.choose(case);
+                    self.case_picker = None;
+                    return self.update(action);
+                }
+            }
             Message::SetGlobalCase(case) => {
                 // "Match all", as for faces: overrides cleared. Rebuilding
                 // the watches drops their cached dials.
-                self.settings.case = case.id().into();
+                self.shared_undo(SharedField::Case, Box::new(self.settings.clone()));
+                self.settings.case = case.id();
                 self.settings.home_case = None;
                 for w in &mut self.settings.watches {
                     w.case = None;
@@ -690,8 +1027,7 @@ impl App {
                 self.rebuild();
             }
             Message::SetWatchCase(id, case) => {
-                self.touch();
-                let case = Some(case.id().to_string());
+                let case = Some(case.id());
                 match id {
                     None => self.settings.home_case = case,
                     Some(id) => {
@@ -704,7 +1040,6 @@ impl App {
                 self.rebuild();
             }
             Message::SetWatchHands(id, hands) => {
-                self.touch();
                 let hands = Some(hands.id().to_string());
                 match id {
                     None => self.settings.home_hands = hands,
@@ -718,7 +1053,6 @@ impl App {
                 self.rebuild();
             }
             Message::SetWatchLettering(id, lettering) => {
-                self.touch();
                 let lettering = Some(lettering.id().to_string());
                 match id {
                     None => self.settings.home_lettering = lettering,
@@ -732,7 +1066,6 @@ impl App {
                 self.rebuild();
             }
             Message::SetWatchDial(id, dial) => {
-                self.touch();
                 let dial = Some(dial.id().to_string());
                 match id {
                     None => self.settings.home_dial = dial,
@@ -746,7 +1079,6 @@ impl App {
                 self.rebuild();
             }
             Message::SetWatchDate(id, date) => {
-                self.touch();
                 match id {
                     None => self.settings.home_date = date,
                     Some(id) => {
@@ -759,7 +1091,6 @@ impl App {
                 self.rebuild();
             }
             Message::SetWatchFace(id, face) => {
-                self.touch();
                 let face = Some(face.id().to_string());
                 match id {
                     None => self.settings.home_face = face,
@@ -794,10 +1125,99 @@ impl App {
             Message::SeeThrough(yes) => self.see_through = yes,
             Message::SetOpacity(opacity) => self.settings.opacity = opacity,
             Message::OpacityChosen => self.persist(),
+            // "Match all", as for cases: the watches' own levels go.
+            Message::SetSubsurface(to) => {
+                let to = level(to);
+                self.start_level(SharedField::Softness);
+                self.settings.subsurface = to;
+                self.settings.home_subsurface = None;
+                for w in &mut self.settings.watches {
+                    w.subsurface = None;
+                }
+                for w in std::iter::once(&mut self.home).chain(&mut self.watches) {
+                    w.subsurface = to;
+                    w.dial.clear();
+                }
+            }
+            Message::SetMatte(to) => {
+                let to = level(to);
+                self.start_level(SharedField::Matte);
+                self.settings.matte = to;
+                self.settings.home_matte = None;
+                for w in &mut self.settings.watches {
+                    w.matte = None;
+                }
+                for w in std::iter::once(&mut self.home).chain(&mut self.watches) {
+                    w.matte = to;
+                    w.dial.clear();
+                }
+            }
+            // Dragged: the one dial is redrawn, and nothing rebuilt.
+            Message::SetWatchMatte(id, to) => {
+                let to = level(to);
+                match id {
+                    None => self.settings.home_matte = Some(to),
+                    Some(id) => {
+                        if let Some(w) = self.settings.watches.iter_mut().find(|w| w.id == id) {
+                            w.matte = Some(to);
+                        }
+                    }
+                }
+                if let Some(w) = self.watch_mut(id) {
+                    w.matte = to;
+                    w.dial.clear();
+                }
+            }
+            Message::SetWatchSubsurface(id, to) => {
+                let to = level(to);
+                match id {
+                    None => self.settings.home_subsurface = Some(to),
+                    Some(id) => {
+                        if let Some(w) = self.settings.watches.iter_mut().find(|w| w.id == id) {
+                            w.subsurface = Some(to);
+                        }
+                    }
+                }
+                if let Some(w) = self.watch_mut(id) {
+                    w.subsurface = to;
+                    w.dial.clear();
+                }
+            }
+            Message::LookChosen => {
+                if let Some((field, before)) = self.pending_level.take() {
+                    self.shared_undo(field, before);
+                }
+                self.persist();
+            }
             Message::ToggleSettings => {
+                self.cancel_drag();
+                self.editing = None;
                 self.search = None;
                 self.settings_open = !self.settings_open;
                 self.reveal.dropdown(false, self.last_frame);
+            }
+            Message::SetRayTraced(on) => {
+                self.settings.ray_traced = on;
+                self.persist();
+                // Each cached dial holds, or leaves out, its own case.
+                for w in std::iter::once(&self.home).chain(&self.watches) {
+                    w.dial.clear();
+                }
+            }
+            Message::ResetSettings => {
+                self.pending_level = None;
+                let before = Box::new(self.settings.clone());
+                self.settings.reset_shared();
+                self.toast = Some(Toast {
+                    message: "Settings reset".into(),
+                    undo: Some(Undo::Settings(before)),
+                    until: self.last_frame + TOAST_DURATION,
+                });
+                self.apply_settings();
+            }
+            Message::SetRoom(room) => {
+                self.settings.room = room.id().into();
+                self.persist();
             }
             Message::SetAutoHide(on) => {
                 self.settings.auto_hide = on;
@@ -809,13 +1229,20 @@ impl App {
                 });
                 self.persist();
             }
+            Message::SetHoverMenu(on) => {
+                self.settings.hover_menu = on;
+                self.hover = None;
+                self.persist();
+            }
             Message::SetFullMenu(on) => {
                 self.settings.full_menu = on;
                 self.persist();
             }
             Message::MenuDropdown(open) => self.reveal.dropdown(open, self.last_frame),
             Message::PointerDown => self.reveal.pressed(true),
-            Message::Pointer(y) => self.reveal.pointer(y, self.last_frame),
+            Message::Pointer(y) => self
+                .reveal
+                .pointer(y, self.settings.full_menu, self.last_frame),
             Message::DismissToast => self.toast = None,
         }
         Task::none()
@@ -825,8 +1252,10 @@ impl App {
         match mode {
             SearchMode::Add => {
                 let name = city.name.clone();
+                let id = self.settings.next_id();
+                self.added = Some((id, self.last_frame + Duration::from_secs(3)));
                 self.settings.watches.push(WatchConfig {
-                    id: self.settings.next_id(),
+                    id,
                     city,
                     label: None,
                     face: None,
@@ -835,6 +1264,8 @@ impl App {
                     lettering: None,
                     dial: None,
                     date: false,
+                    matte: None,
+                    subsurface: None,
                 });
                 self.toast = Some(Toast {
                     message: format!("Added {name}"),
@@ -869,11 +1300,24 @@ impl App {
         ])
     }
 
-    pub fn view<'a>(&'a self) -> Element<'a, Message> {
+    pub fn view(&self) -> Element<'_, Message> {
+        iced::widget::responsive(|bounds| self.layout(bounds)).into()
+    }
+
+    fn layout<'a>(&'a self, bounds: iced::Size) -> Element<'a, Message> {
         let p = self.palette();
         let opacity = self.opacity();
-        let cards =
-            std::iter::once(self.card(&self.home)).chain(self.watches.iter().map(|w| self.card(w)));
+        // Reserve the grid padding, card padding and scrollbar before
+        // handing the canvas and the shader the same square.
+        let side = self
+            .settings
+            .size
+            .pixels()
+            .min((bounds.width - 82.).max(1.));
+        let cards = std::iter::once(&self.home)
+            .chain(&self.watches)
+            .enumerate()
+            .map(|(i, w)| self.card(w, i, side));
         let grid = row(cards).spacing(20).wrap();
 
         // A row that hides itself floats over the watches instead, so they
@@ -881,7 +1325,7 @@ impl App {
         let (header, top) = if self.settings.auto_hide {
             (space().into(), 20.0)
         } else {
-            (self.menu_row(self.plate()), 4.0)
+            (self.menu_row(self.plate(), bounds.width), 4.0)
         };
         let padding = iced::Padding {
             top,
@@ -891,7 +1335,9 @@ impl App {
         };
         let main = container(column![
             header,
-            scrollable(container(grid).padding(padding).center_x(Fill)).height(Fill),
+            scrollable(container(grid).padding(padding).center_x(Fill))
+                .id("watches")
+                .height(Fill),
         ])
         .width(Fill)
         .height(Fill)
@@ -909,38 +1355,74 @@ impl App {
         // Every layer keeps its place in the stack, if only as an empty one:
         // iced tells them apart by position, and the search box would lose
         // the keyboard if a toast below it ran out.
-        let toast = self.toast.as_ref().map(|t| self.toast_view(t));
-        let settings = self.settings_open.then(|| self.settings_view());
-        let search = self.search.as_ref().map(|s| self.search_view(s));
+        let toast = self.toast.as_ref().map(|t| self.toast_view(t, bounds));
+        let settings = self.settings_open.then(|| self.settings_view(bounds));
+        let search = self.search.as_ref().map(|s| self.search_view(s, bounds));
         let layer = |l: Option<Element<'a, Message>>| l.unwrap_or_else(|| space().into());
         stack![
             main,
-            self.floating_menu(),
+            self.floating_menu(bounds.width),
+            layer(self.editing.map(|index| self.editor_view(index, bounds))),
             layer(settings),
             layer(toast),
             layer(search),
+            layer(
+                self.case_picker
+                    .as_ref()
+                    .map(|picker| self.case_dialog(picker, bounds))
+            ),
         ]
         .into()
     }
 
-    fn card<'a>(&'a self, w: &'a Watch) -> Element<'a, Message> {
-        let p = self.palette();
-        let r = &w.reading;
-        let size = self.settings.size.pixels();
+    fn face_view<'a>(
+        &'a self,
+        w: &'a Watch,
+        size: f32,
+        preview: bool,
+        picker: Option<&'a CasePicker>,
+    ) -> Element<'a, Message> {
+        let mut ctx = self.context(w);
+        let (dial, scene) = if let Some(picker) = picker {
+            ctx.case = picker.preview_case().metal();
+            let scene = ctx.traced.then(|| {
+                traced::Scene::new(w.id, w.face.ground(&ctx), w.subsurface, self.room()).preview()
+            });
+            (&picker.dial, scene)
+        } else {
+            (
+                if preview { &self.preview } else { &w.dial },
+                self.traced_scene(w),
+            )
+        };
         let face = canvas(WatchFace {
             // One canvas drives the whole grid, including while scrolled.
-            tick: w
-                .id
-                .is_none()
-                .then(|| (self.next_frame(), Message::Frame as fn(Instant) -> Message)),
+            tick: (if self.case_picker.is_some() {
+                picker.is_some()
+            } else if self.editing.is_some() {
+                preview
+            } else {
+                w.id.is_none()
+            })
+            .then(|| (self.next_frame(), Message::Frame as fn(Instant) -> Message)),
             kind: w.face,
-            dial: &w.dial,
-            ctx: self.context(w),
+            dial,
+            ctx,
         })
         .width(size)
         .height(size);
+        // Ray-traced, the case and the dial's ground lie beneath the canvas.
+        match scene {
+            Some(scene) => stack![shader(scene).width(size).height(size), face].into(),
+            None => face.into(),
+        }
+    }
 
-        let plate = self.plate();
+    fn watch_view<'a>(&'a self, w: &'a Watch, size: f32, preview: bool) -> Element<'a, Message> {
+        let p = self.palette();
+        let r = &w.reading;
+        let face = self.face_view(w, size, preview, None);
+        let plate = if preview { None } else { self.plate() };
         // The city name is a button: it opens the search to choose another
         // city (and so time zone) for this watch. A button takes the press,
         // so it doesn't pick the watch up.
@@ -948,35 +1430,44 @@ impl App {
             Some(id) => SearchMode::Change(id),
             None => SearchMode::Home,
         });
-        let title = button(text(&w.title).size(26).font(fonts::LABEL_ITALIC))
-            .on_press(change)
-            .padding(0)
-            .style(move |_, status| button::Style {
-                background: None,
-                text_color: if matches!(status, button::Status::Hovered | button::Status::Pressed) {
-                    p.accent
-                } else {
-                    p.label
-                },
-                ..button::Style::default()
-            });
+        let title = button(
+            text(&w.title)
+                .size(26)
+                .font(fonts::LABEL_ITALIC)
+                .align_x(Center),
+        )
+        .on_press(change)
+        .padding(0)
+        .style(move |_, status| button::Style {
+            background: None,
+            text_color: if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+                p.accent
+            } else {
+                p.label
+            },
+            ..button::Style::default()
+        });
         let caption = container(
             column![
                 title,
-                text(format!(
-                    "{:02}:{:02}  ·  {}  ·  {}",
-                    r.hour,
-                    r.minute,
-                    day_word(r.day_delta),
-                    r.utc_label()
-                ))
-                .size(13)
-                .color(p.muted),
+                row![
+                    text(format!("{:02}:{:02}", r.hour, r.minute))
+                        .size(17)
+                        .font(iced::Font::MONOSPACE)
+                        .color(p.label),
+                    text(day_word(r.day_delta))
+                        .size(13)
+                        .color(if r.day_delta == 0 { p.muted } else { p.label }),
+                    text(r.utc_label()).size(13).color(p.muted)
+                ]
+                .spacing(9)
+                .align_y(Center),
             ]
-            .spacing(6)
+            .spacing(2)
             .align_x(Center),
         )
         .padding([4, 14])
+        .max_width(size.max(225.))
         .style(move |_| container::Style {
             background: plate,
             border: Border {
@@ -985,115 +1476,19 @@ impl App {
             },
             ..Default::default()
         });
-        let base = column![face, caption].spacing(2).align_x(Center);
+        column![face, caption].spacing(2).align_x(Center).into()
+    }
 
-        // Controls appear while the pointer is over the watch.
+    fn card<'a>(&'a self, w: &'a Watch, index: usize, side: f32) -> Element<'a, Message> {
+        let p = self.palette();
         let id = w.id;
-        // Stacked, so they fit over the smallest watch.
-        let pickers = column![
-            face_picker(
-                p,
-                Some(w.face),
-                move |f| Message::SetWatchFace(id, f),
-                Look::OnWatch
-            ),
-            swatches(
-                p,
-                "Case",
-                &CaseMetal::ALL,
-                |c| (c.name(), c.metal()),
-                Some(w.case),
-                move |c| Message::SetWatchCase(id, c),
-                Look::OnWatch
-            ),
-            swatches(
-                p,
-                "Hands",
-                &Finish::ALL,
-                |f| (f.name(), f.metal()),
-                Some(w.hands),
-                move |f| Message::SetWatchHands(id, f),
-                Look::OnWatch
-            ),
-            swatches(
-                p,
-                "Lettering",
-                &Finish::LETTERING,
-                |f| (f.name(), f.metal()),
-                Some(w.lettering),
-                move |f| Message::SetWatchLettering(id, f),
-                Look::OnWatch
-            ),
-        ]
-        .spacing(4)
-        .align_x(Right);
-        // Offered on every face whose dial is not itself the design.
-        let pickers = if w.face.dial_colors() {
-            pickers.push(swatches(
-                p,
-                "Dial",
-                &DialColor::ALL,
-                |d| {
-                    let metal = d.color().map(|c| Metal {
-                        light: Color {
-                            r: c.r + (1.0 - c.r) * 0.35,
-                            g: c.g + (1.0 - c.g) * 0.35,
-                            b: c.b + (1.0 - c.b) * 0.35,
-                            a: 1.0,
-                        },
-                        mid: c,
-                        dark: Color {
-                            r: c.r * 0.6,
-                            g: c.g * 0.6,
-                            b: c.b * 0.6,
-                            a: 1.0,
-                        },
-                        bezel: c,
-                    });
-                    (d.name(), metal)
-                },
-                Some(w.dial_color),
-                move |d| Message::SetWatchDial(id, d),
-                Look::OnWatch,
-            ))
-        } else {
-            pickers
-        };
-        // Offered only on faces where the date window is optional.
-        let pickers = if w.face.optional_date() {
-            pickers.push(switch(
-                p,
-                "Date",
-                w.date,
-                Message::SetWatchDate(id, !w.date),
-            ))
-        } else {
-            pickers
-        };
-        let chips = match w.id {
-            Some(id) => row![
-                chip(p, "‹", Message::Move(id, -1)),
-                chip(p, "›", Message::Move(id, 1)),
-                chip(p, "✕", Message::Remove(id)),
-            ],
-            None => {
-                let r = row![chip(
-                    p,
-                    "Change city",
-                    Message::OpenSearch(SearchMode::Home)
-                )];
-                if self.settings.home.is_some() {
-                    r.push(chip(p, "Use system", Message::ResetHome))
-                } else {
-                    r
-                }
-            }
-        }
-        .spacing(4);
-        let controls: Element<'a, Message> =
-            column![chips, pickers].spacing(4).align_x(Right).into();
+        let base = self.watch_view(w, side, false);
         let dragging = self.drag.as_ref().map(|d| d.id);
-        let lifted = dragging.is_some() && dragging == w.id;
+        let lifted = self
+            .drag
+            .as_ref()
+            .is_some_and(|d| d.moved && Some(d.id) == id)
+            || self.added.is_some_and(|(id, _)| Some(id) == w.id);
         // The watch being carried is outlined where it will land.
         let base = container(base).padding(8).style(move |_| container::Style {
             background: lifted.then(|| {
@@ -1122,7 +1517,9 @@ impl App {
             (Some(id), None) => area
                 .on_press(Message::DragStart(id))
                 .interaction(mouse::Interaction::Grab),
-            (None, None) => area,
+            (None, None) => area
+                .on_press(Message::Edit(0))
+                .interaction(mouse::Interaction::Pointer),
         };
 
         // Hide the controls while dragging so they don't flicker across.
@@ -1134,6 +1531,15 @@ impl App {
             .hover
             .is_some_and(|h| h.id == w.id && h.shown(self.last_frame));
         let top: Element<'a, Message> = if rested {
+            let controls = if self.settings.hover_menu {
+                self.hover_controls(w, index)
+            } else {
+                let mut actions = row![chip(p, "Edit", Message::Edit(index))].spacing(4);
+                if let Some(id) = id {
+                    actions = actions.push(chip(p, "×", Message::Remove(id)));
+                }
+                actions.into()
+            };
             container(controls)
                 .width(Fill)
                 .align_x(Right)
@@ -1149,16 +1555,18 @@ impl App {
     /// watch is wound and a date disc snapping over at midnight. Ordinary hands settle about 30 ms into each 125 ms
     /// beat, then the canvas can sleep.
     fn next_frame(&self) -> Instant {
-        if self.menu_sliding() {
+        if self.editing.is_none() && self.menu_sliding() {
             return self.last_frame;
         }
-        if std::iter::once(&self.home)
+        let mut visible = std::iter::once(&self.home)
             .chain(&self.watches)
-            .any(|w| w.face == FaceKind::Grande)
-        {
+            .enumerate()
+            .filter(|(i, _)| self.editing.is_none_or(|index| index == *i))
+            .map(|(_, w)| w);
+        if visible.clone().any(|w| w.face == FaceKind::Grande) {
             return self.last_frame;
         }
-        if std::iter::once(&self.home).chain(&self.watches).any(|w| {
+        if visible.any(|w| {
             let r = &w.reading;
             complications::date_snapping(r.hour, r.minute, r.seconds)
                 || match w.face {
@@ -1188,6 +1596,9 @@ impl App {
             hands: w.hands,
             lettering: w.lettering,
             dial: w.dial_color,
+            matte: w.matte,
+            subsurface: w.subsurface,
+            traced: self.ray_traced(),
             date: w.date,
             reading: r,
             angles: hand_angles(r.hour, r.minute, r.seconds, esc),
@@ -1198,12 +1609,16 @@ impl App {
         }
     }
 
-    fn search_view<'a>(&'a self, s: &'a Search) -> Element<'a, Message> {
+    fn search_view<'a>(&'a self, s: &'a Search, bounds: iced::Size) -> Element<'a, Message> {
         let p = self.palette();
         let title = match s.mode {
-            SearchMode::Add => "Add a city",
-            SearchMode::Home => "Choose your home city",
-            SearchMode::Change(_) => "Change this watch's city",
+            SearchMode::Add => "Add a city".to_owned(),
+            SearchMode::Home => "Choose your home city".to_owned(),
+            SearchMode::Change(id) => self
+                .watches
+                .iter()
+                .find(|w| w.id == Some(id))
+                .map_or_else(|| "Change city".into(), |w| format!("Replace {}", w.title)),
         };
         let input = text_input("City, region, country or time zone…", &s.query)
             .id(search_input_id())
@@ -1231,13 +1646,18 @@ impl App {
                 row![
                     column![
                         text(&hit.city.name)
+                            .wrapping(text::Wrapping::None)
                             .font(fonts::LABEL_ITALIC)
                             .size(21)
                             .color(p.label),
-                        text(hit.city.subtitle()).size(12).color(p.muted),
+                        text(hit.city.subtitle())
+                            .wrapping(text::Wrapping::None)
+                            .size(12)
+                            .color(p.muted),
                     ]
-                    .spacing(2),
-                    space::horizontal(),
+                    .spacing(2)
+                    .width(Fill),
+                    space().width(6),
                     column![
                         text(time).size(17).color(p.label),
                         text(offset).size(11).color(p.muted),
@@ -1248,6 +1668,7 @@ impl App {
                 .align_y(Center),
             )
             .on_press(Message::Pick(i))
+            .height(62)
             .width(Fill)
             .padding([8, 12])
             .style(move |_, status| {
@@ -1272,17 +1693,30 @@ impl App {
         } else if s.results.is_empty() {
             "No matches in the offline database."
         } else {
-            "↑ ↓ to choose · Enter to add · Esc to close"
+            match s.mode {
+                SearchMode::Add => "↑ ↓ to choose · Enter to add · Esc to close",
+                SearchMode::Change(_) => "↑ ↓ to choose · Enter to replace · Esc to close",
+                SearchMode::Home => "↑ ↓ to choose · Enter to set home · Esc to close",
+            }
         };
 
         let panel = container(
             column![
                 text(title)
+                    .wrapping(text::Wrapping::None)
                     .font(fonts::LABEL_ITALIC)
                     .size(26)
                     .color(p.label),
                 input,
-                results,
+                scrollable(container(results).padding(iced::Padding {
+                    right: 12.,
+                    ..Default::default()
+                }))
+                .id("city-results")
+                .height(
+                    (s.results.len() as f32 * 64.)
+                        .min(((bounds.height - 232.) / 64.).floor().max(1.) * 64.)
+                ),
                 text(hint).size(12).color(p.muted),
             ]
             .spacing(12),
@@ -1309,7 +1743,7 @@ impl App {
                     .width(Fill)
                     .height(Fill)
                     .center_x(Fill)
-                    .padding([90, 0])
+                    .padding([if bounds.height >= 880. { 80. } else { 16. }, 8.])
                     .style(move |_| container::Style {
                         background: Some(p.scrim.into()),
                         ..Default::default()
@@ -1319,10 +1753,14 @@ impl App {
         )
     }
 
-    fn toast_view<'a>(&'a self, toast: &'a Toast) -> Element<'a, Message> {
+    fn toast_view<'a>(&'a self, toast: &'a Toast, bounds: iced::Size) -> Element<'a, Message> {
         let p = self.palette();
-        let mut content = row![text(&toast.message).size(15).color(p.label)]
-            .spacing(16)
+        let narrow = bounds.width < 520.;
+        let label = text(&toast.message)
+            .size(if narrow { 13 } else { 15 })
+            .color(p.label);
+        let mut content = row![if narrow { label.width(Fill) } else { label }]
+            .spacing(if narrow { 6 } else { 16 })
             .align_y(Center);
         if toast.undo.is_some() {
             content = content.push(chip(p, "Undo", Message::Undo));
@@ -1345,8 +1783,16 @@ impl App {
         .width(Fill)
         .height(Fill)
         .align_x(Center)
-        .align_y(iced::Bottom)
-        .padding(28)
+        .align_y(
+            if (self.settings_open && bounds.width < 1100.)
+                || (self.editing.is_some() && bounds.width < 760.)
+            {
+                Top
+            } else {
+                iced::Bottom
+            },
+        )
+        .padding(if bounds.width < 1100. { 10 } else { 28 })
         .into()
     }
 }
@@ -1380,19 +1826,36 @@ fn day_word(delta: i32) -> &'static str {
     }
 }
 
-/// Keyboard shortcuts. Uses the raw event stream because a focused text
-/// input captures Escape and Enter.
-fn on_event(event: Event, _status: event::Status, _window: window::Id) -> Option<Message> {
-    if let Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) = event {
-        return Some(Message::DragEnd);
+/// Listen for Escape even in a focused input. Let inputs handle Enter first.
+fn on_event(event: Event, status: event::Status, _window: window::Id) -> Option<Message> {
+    match event {
+        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+        | Event::Touch(iced::touch::Event::FingerLifted { .. }) => return Some(Message::DragEnd),
+        Event::Touch(iced::touch::Event::FingerLost { .. })
+        | Event::Window(window::Event::Unfocused) => return Some(Message::CancelDrag),
+        _ => {}
     }
-    let Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event else {
+    let Event::Keyboard(keyboard::Event::KeyPressed {
+        key,
+        modifiers,
+        repeat,
+        ..
+    }) = event
+    else {
         return None;
     };
     match key.as_ref() {
+        Key::Character("e") if modifiers.command() => Some(Message::EditCurrent),
+        Key::Named(Named::ArrowLeft) => Some(Message::StepEditor(-1)),
+        Key::Named(Named::ArrowRight) => Some(Message::StepEditor(1)),
         Key::Character("k") if modifiers.command() => Some(Message::OpenSearch(SearchMode::Add)),
         Key::Character(",") if modifiers.command() => Some(Message::ToggleSettings),
         Key::Named(Named::Escape) => Some(Message::CloseSearch),
+        Key::Named(Named::Enter)
+            if status == event::Status::Ignored && modifiers.is_empty() && !repeat =>
+        {
+            Some(Message::Done)
+        }
         Key::Named(Named::ArrowDown) => Some(Message::SearchMove(1)),
         Key::Named(Named::ArrowUp) => Some(Message::SearchMove(-1)),
         _ => None,
@@ -1492,10 +1955,11 @@ fn toggle(p: Palette, label: &str, active: bool, on_press: Message) -> Element<'
         .into()
 }
 
-/// Where a control sits: in the settings panel, or floating over a watch.
+/// Where a control sits: in the shared settings panel or watch editor.
 #[derive(Debug, Clone, Copy)]
 enum Look {
     Panel,
+    Editor,
     OnWatch,
 }
 
@@ -1535,11 +1999,10 @@ fn switch_track<'a>(p: Palette, on: bool) -> Element<'a, Message> {
         .into()
 }
 
-/// A labelled on/off switch on a plate, to sit over a watch with the
-/// swatch rows.
+/// Optional features in the watch editor.
 fn switch<'a>(p: Palette, label: &'a str, on: bool, on_press: Message) -> Element<'a, Message> {
     button(
-        row![text(label).size(11).color(p.muted), switch_track(p, on)]
+        row![text(label).size(13).color(p.label), switch_track(p, on)]
             .spacing(6)
             .align_y(Center),
     )
@@ -1565,6 +2028,15 @@ fn switch<'a>(p: Palette, label: &'a str, on: bool, on_press: Message) -> Elemen
         ..button::Style::default()
     })
     .into()
+}
+
+/// A stored 0..=1 setting. A hand-edited settings file may hold anything.
+fn level(stored: f32) -> f32 {
+    if stored.is_finite() {
+        stored.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
 }
 
 /// A watch's finish from its stored id; unknown or absent keeps the
@@ -1602,8 +2074,9 @@ fn swatches<'a, T: Copy + PartialEq>(
     look: Look,
 ) -> Element<'a, Message> {
     let size = match look {
-        Look::Panel => 18.0,
-        Look::OnWatch => 15.0,
+        Look::Panel => 18.,
+        Look::Editor => 24.,
+        Look::OnWatch => 15.,
     };
     let dots = row(options.iter().map(|&c| {
         let (name, metal) = show(c);
@@ -1616,27 +2089,46 @@ fn swatches<'a, T: Copy + PartialEq>(
                 .into()
         });
         let chosen = selected == Some(c);
-        let dot = button(text(""))
-            .on_press(on_select(c))
-            .width(size)
-            .height(size)
-            .padding(0)
-            .style(move |_, status| button::Style {
-                background: Some(fill.unwrap_or(Color::TRANSPARENT.into())),
-                border: Border {
-                    radius: (size / 2.0).into(),
-                    width: if matches!(status, button::Status::Hovered) {
-                        2.0
-                    } else {
-                        1.0
-                    },
-                    color: Color {
-                        a: if fill.is_some() { 0.6 } else { 0.9 },
-                        ..p.accent
-                    },
+        let action = on_select(c);
+        let custom = matches!(action, Message::OpenCasePicker(_));
+        let fill = if custom && !chosen {
+            Some(case_picker::spectrum().into())
+        } else {
+            fill
+        };
+        let dot = button(
+            text(if custom { "+" } else { "" })
+                .size(size * 0.75)
+                .width(Fill)
+                .height(Fill)
+                .align_x(Center)
+                .align_y(Center),
+        )
+        .on_press(action)
+        .width(size)
+        .height(size)
+        .padding(0)
+        .style(move |_, status| button::Style {
+            background: Some(fill.unwrap_or(Color::TRANSPARENT.into())),
+            text_color: if chosen && metal.is_some_and(|m| !m.blackened()) {
+                Color::BLACK
+            } else {
+                Color::WHITE
+            },
+            border: Border {
+                radius: (size / 2.0).into(),
+                width: if matches!(status, button::Status::Hovered) {
+                    2.0
+                } else {
+                    1.0
                 },
-                ..button::Style::default()
-            });
+                color: Color {
+                    a: if fill.is_some() { 0.6 } else { 0.9 },
+                    ..p.accent
+                },
+            },
+            ..button::Style::default()
+        });
         let ringed = container(dot).padding(3).style(move |_| container::Style {
             border: Border {
                 radius: (size / 2.0 + 3.0).into(),
@@ -1662,15 +2154,14 @@ fn swatches<'a, T: Copy + PartialEq>(
     .align_y(Center);
     match look {
         Look::Panel => dots.into(),
-        // Labelled, on a nearly solid plate, to stay legible over any dial.
         Look::OnWatch => container(
             row![text(label).size(11).color(p.muted), dots]
                 .spacing(6)
                 .align_y(Center),
         )
-        .padding([2, 10])
+        .padding([2, 9])
         .style(move |_| container::Style {
-            background: Some(Color { a: 0.88, ..p.chip }.into()),
+            background: Some(Color { a: 0.92, ..p.chip }.into()),
             border: Border {
                 radius: 14.0.into(),
                 width: 1.0,
@@ -1679,7 +2170,43 @@ fn swatches<'a, T: Copy + PartialEq>(
             ..Default::default()
         })
         .into(),
+        Look::Editor => {
+            let name = selected.map(|v| show(v).0).unwrap_or("Mixed");
+            column![
+                row![
+                    text(label).size(13).color(p.label),
+                    space::horizontal(),
+                    text(name).size(13).color(p.muted)
+                ],
+                dots
+            ]
+            .spacing(2)
+            .into()
+        }
     }
+}
+
+fn level_slider<'a>(
+    p: Palette,
+    label: &'a str,
+    value: f32,
+    on_change: impl Fn(f32) -> Message + 'a,
+) -> Element<'a, Message> {
+    column![
+        row![
+            text(label).size(13).color(p.label),
+            space::horizontal(),
+            text(format!("{:.0}%", value * 100.))
+                .size(13)
+                .color(p.muted)
+        ],
+        slider(0.0..=1.0, value, on_change)
+            .on_release(Message::LookChosen)
+            .step(0.01_f32)
+            .width(Fill)
+    ]
+    .spacing(2)
+    .into()
 }
 
 /// Dropdown of every face.
@@ -1705,8 +2232,8 @@ where
 {
     pick_list(options, selected, on_select)
         .text_size(match look {
-            Look::Panel => 13,
-            Look::OnWatch => 12,
+            Look::Panel | Look::OnWatch => 13,
+            Look::Editor => 14,
         })
         .padding([5, 12])
         .style(move |_, status| pick_list::Style {
@@ -1723,8 +2250,8 @@ where
                         a: if hot { 0.22 } else { 0.10 },
                         ..p.accent
                     },
-                    // Nearly solid, to stay legible over any dial.
-                    Look::OnWatch => Color {
+                    // A darker inset in the watch editor.
+                    Look::Editor | Look::OnWatch => Color {
                         a: if hot { 0.97 } else { 0.88 },
                         ..p.chip
                     },
@@ -1783,11 +2310,11 @@ mod tests {
         let t0 = Instant::now();
         let at = |ms: u64| t0 + Duration::from_millis(ms);
         let h = Hover::enter(None, Some(1), at(0));
-        assert!(!h.ready(at(700)));
-        assert!(h.ready(at(800)));
+        assert!(!h.ready(at(1100)));
+        assert!(h.ready(at(1200)));
         // Passing on to another watch starts its own wait.
-        let other = Hover::enter(Some(h), Some(2), at(900));
-        assert!(!other.ready(at(1000)));
+        let other = Hover::enter(Some(h), Some(2), at(1300));
+        assert!(!other.ready(at(1400)));
         // A brief slip off a watch whose controls were showing keeps them…
         let left = Hover {
             left: Some(at(2000)),
@@ -1813,8 +2340,8 @@ mod tests {
         assert!(!h.shown(at(5000)));
         // Moving the pointer brings them back after a fresh wait…
         h.stir(at(6000));
-        assert!(!h.shown(at(6700)));
-        assert!(h.shown(at(6800)));
+        assert!(!h.shown(at(7100)));
+        assert!(h.shown(at(7200)));
         // …and moving while they show keeps them up.
         h.stir(at(10000));
         assert!(h.shown(at(14900)));

@@ -24,6 +24,7 @@ pub const BLUED_STEEL: Metal = Metal {
     mid: BLUED,
     dark: BLUED_DARK,
     bezel: BLUED,
+    polish: 1.0,
 };
 
 /// Black-lacquered or oxidised steel.
@@ -32,6 +33,7 @@ pub const BLACK_STEEL: Metal = Metal {
     mid: rgb(0x1E, 0x1E, 0x22),
     dark: rgb(0x08, 0x08, 0x0A),
     bezel: rgb(0x1E, 0x1E, 0x22),
+    polish: 1.0,
 };
 
 pub const fn rgb(r: u8, g: u8, b: u8) -> Color {
@@ -59,6 +61,62 @@ pub struct Metal {
     pub dark: Color,
     /// Darker end of the flat bezel.
     pub bezel: Color,
+    /// How strongly the case mirrors the light: 1 for a polished one, near
+    /// 0 for a blasted one, which only shades from light to dark.
+    pub polish: f32,
+}
+
+impl Metal {
+    /// The selected sRGB colour is the midtone. Keep a coloured reflection
+    /// even on dark coatings, and enough shadow to model a white case.
+    pub fn tinted([r, g, b]: [u8; 3]) -> Self {
+        let mid = rgb(r, g, b);
+        let gleam = Color::from_rgb(
+            (mid.r * 1.8).min(1.0),
+            (mid.g * 1.8).min(1.0),
+            (mid.b * 1.8).min(1.0),
+        );
+        Self {
+            light: lerp(gleam, Color::WHITE, 0.24),
+            mid,
+            dark: lerp(mid, Color::BLACK, 0.6),
+            bezel: lerp(mid, Color::BLACK, 0.32),
+            polish: 1.0,
+        }
+    }
+
+    /// A blackened case. Its dial furniture and hands stay in the metal
+    /// the face was designed with: black ones would be lost on a dark dial.
+    pub fn blackened(self) -> bool {
+        luminance(self.mid) < 0.4
+    }
+
+    /// The metal blasted instead of polished, by `level` from 0 (as it
+    /// is) to 1. It stops mirroring the light, but it is still a solid
+    /// thing lit from one side: its bright and dark sides only soften.
+    pub fn matted(self, level: f32) -> Metal {
+        let level = if level.is_finite() {
+            level.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let even = 0.4 * level;
+        Metal {
+            light: lerp(self.light, self.mid, even),
+            mid: self.mid,
+            dark: lerp(self.dark, self.mid, even),
+            bezel: lerp(self.bezel, self.mid, even),
+            polish: self.polish * (1.0 - level),
+        }
+    }
+}
+
+impl Metal {
+    /// What the metal mirrors of a lamp: the lamp's white, taken into the
+    /// metal's own colour. Gold shows a gold highlight, never a white one.
+    pub fn glint(self, whiteness: f32) -> Color {
+        lerp(self.light, Color::WHITE, whiteness)
+    }
 }
 
 pub const ROSE_GOLD: Metal = Metal {
@@ -66,6 +124,7 @@ pub const ROSE_GOLD: Metal = Metal {
     mid: rgb(0xD6, 0x9D, 0x7A),
     dark: rgb(0x7E, 0x4E, 0x38),
     bezel: rgb(0xA0, 0x68, 0x4C),
+    polish: 1.0,
 };
 
 /// Bead-blasted stainless steel.
@@ -74,6 +133,7 @@ pub const STEEL: Metal = Metal {
     mid: rgb(0xA6, 0xAB, 0xB2),
     dark: rgb(0x47, 0x4B, 0x52),
     bezel: rgb(0x78, 0x7D, 0x85),
+    polish: 1.0,
 };
 
 pub const WHITE_GOLD: Metal = Metal {
@@ -81,6 +141,7 @@ pub const WHITE_GOLD: Metal = Metal {
     mid: rgb(0xBF, 0xC3, 0xC8),
     dark: rgb(0x5E, 0x62, 0x69),
     bezel: rgb(0x8C, 0x91, 0x98),
+    polish: 1.0,
 };
 
 /// Cooler and a touch brighter than white gold.
@@ -89,6 +150,27 @@ pub const PLATINUM: Metal = Metal {
     mid: rgb(0xC9, 0xCD, 0xD2),
     dark: rgb(0x66, 0x6B, 0x73),
     bezel: rgb(0x96, 0x9B, 0xA3),
+    polish: 1.0,
+};
+
+/// Steel blackened with a carbon coating and polished: near black, with
+/// hard grey reflections.
+pub const BLACK_STEEL_POLISHED: Metal = Metal {
+    light: rgb(0x9A, 0x9E, 0xA6),
+    mid: rgb(0x30, 0x32, 0x37),
+    dark: rgb(0x0C, 0x0C, 0x0E),
+    bezel: rgb(0x1C, 0x1D, 0x20),
+    polish: 1.0,
+};
+
+/// The same steel bead-blasted before coating: an even graphite grey
+/// that scatters the light.
+pub const BLACK_STEEL_MATTE: Metal = Metal {
+    light: rgb(0x5A, 0x5D, 0x63),
+    mid: rgb(0x40, 0x42, 0x47),
+    dark: rgb(0x26, 0x27, 0x2B),
+    bezel: rgb(0x33, 0x35, 0x39),
+    polish: 0.06,
 };
 
 // --------------------------------------------------------------- geometry
@@ -246,6 +328,47 @@ pub fn metal_fill(center: Point, radius: f32, stops: [Color; 3], flip: bool) -> 
         .into()
 }
 
+/// A metal surface across a disc of `radius`, lit from the top left. A
+/// polished one mirrors a room, not a single light: beside the bright
+/// side lies a dark reflection, and the shaded side picks up light from
+/// below. Blasted, the bands blur into one fall from light to dark.
+pub fn metal_bands(center: Point, radius: f32, metal: Metal, flip: bool) -> Fill {
+    let d = radius * FRAC_PI_4.cos();
+    let (a, b) = (
+        Point::new(center.x - d, center.y - d),
+        Point::new(center.x + d, center.y + d),
+    );
+    let (start, end) = if flip { (b, a) } else { (a, b) };
+    let p = metal.polish.clamp(0.0, 1.0);
+    let Metal {
+        light, mid, dark, ..
+    } = metal;
+    gradient::Linear::new(start, end)
+        .add_stop(0.0, light)
+        .add_stop(0.20, lerp(light, mid, 0.6))
+        .add_stop(0.33, lerp(mid, dark, 0.42 * p))
+        .add_stop(0.48, lerp(mid, light, 0.20 * p))
+        .add_stop(0.72, lerp(mid, dark, 0.75))
+        .add_stop(0.90, dark)
+        .add_stop(1.0, lerp(dark, mid, 0.45 * p))
+        .into()
+}
+
+/// Softens a hard edge. The renderer's own smoothing has four steps to a
+/// pixel, which show on a dark case against a light window; two faint
+/// strokes astride the edge spread it over a couple of pixels.
+pub fn feather(frame: &mut Frame, edge: &Path, color: Color) {
+    for (width, alpha) in [(2.6, 0.20), (1.4, 0.32)] {
+        frame.stroke(
+            edge,
+            Stroke::default()
+                .with_color(rgba(color, alpha * color.a))
+                .with_width(width)
+                .with_line_join(LineJoin::Round),
+        );
+    }
+}
+
 /// Radial falloff approximated by stacked discs (canvas has no radial
 /// gradients).
 pub fn radial_disc(frame: &mut Frame, center: Point, radius: f32, edge: Color, middle: Color) {
@@ -316,6 +439,80 @@ pub fn inner_shadow(frame: &mut Frame, center: Point, radius: f32, depth: f32, a
     }
 }
 
+// ------------------------------------------------------------- subsurface
+
+/// The warm light that comes back out of enamel, lacquer or glass.
+const SCATTERED_LIGHT: Color = rgb(0xFF, 0xE6, 0xCC);
+/// …warmer still where it travelled furthest.
+const SCATTERED_WARMTH: Color = rgb(0xF0, 0xA0, 0x80);
+/// A shadow on such a dial is never black: light reaches it from beneath.
+const SCATTERED_SHADE: Color = rgb(0x5C, 0x22, 0x10);
+
+/// Subsurface scattering in a dial of radius `r` whose main tone is
+/// `base`: light enters the surface, spreads beneath it and comes out
+/// elsewhere, warmer. `level` runs from 0 (an opaque dial, nothing drawn)
+/// to 1. The dial turns milky, glows towards the light at the top left,
+/// and the shadow under the bezel fills with a warm bleed. Draw it over
+/// the dial's ground and rim shadow, under the print.
+pub fn subsurface(frame: &mut Frame, c: Point, r: f32, base: Color, level: f32) {
+    let level = if level.is_finite() {
+        level.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    if level <= 0.0 {
+        return;
+    }
+    // The light comes back in the dial's own colour, paler and a little
+    // warmer. A dark dial returns far less of it.
+    let lum = luminance(base);
+    // A light dial glows paler and warmer. A dark one has little to give
+    // but its own colour, brighter: paling it would only turn it grey.
+    let light = (lum * 1.6).min(1.0);
+    let pale = lerp(lerp(base, Color::WHITE, 0.45), SCATTERED_LIGHT, 0.2);
+    let vivid = Color {
+        r: (base.r * 2.4).min(1.0),
+        g: (base.g * 2.4).min(1.0),
+        b: (base.b * 2.4).min(1.0),
+        a: 1.0,
+    };
+    let glow = lerp(vivid, pale, light);
+    let strength = level * (0.35 + 0.65 * lum);
+
+    // One fill does the veil, the glow gathering towards the light and
+    // the warmth away from it. Dozens of faint layers would each round on
+    // an 8-bit surface, and together drift the dial's colour.
+    let d = r * FRAC_PI_4.cos();
+    let warm = lerp(glow, SCATTERED_WARMTH, 0.35 * light);
+    let wash: Fill =
+        gradient::Linear::new(Point::new(c.x - d, c.y - d), Point::new(c.x + d, c.y + d))
+            .add_stop(0.0, rgba(glow, 0.94 * strength))
+            .add_stop(0.25, rgba(glow, 0.70 * strength))
+            .add_stop(0.55, rgba(glow, 0.38 * strength))
+            .add_stop(0.8, rgba(lerp(glow, warm, 0.6), 0.34 * strength))
+            .add_stop(1.0, rgba(warm, 0.50 * strength))
+            .into();
+    frame.fill(&Path::circle(c, r), wash);
+
+    // Bleed under the bezel: the rim's shadow is lit from within. A few
+    // rings that barely overlap, none too faint to register.
+    const RINGS: usize = 7;
+    let width = r * 0.026;
+    for i in 0..RINGS {
+        let t = i as f32 / RINGS as f32;
+        let alpha = 0.60 * strength * (1.0 - t).powi(2);
+        if alpha < 0.012 {
+            break;
+        }
+        frame.stroke(
+            &Path::circle(c, r - width * (i as f32 + 0.5)),
+            Stroke::default()
+                .with_color(rgba(glow, alpha))
+                .with_width(width * 1.04),
+        );
+    }
+}
+
 // ------------------------------------------------------------------- case
 
 /// Drop shadow and a plain polished case up to the dial opening: one band
@@ -332,10 +529,9 @@ pub fn draw_case(frame: &mut Frame, g: &Geom, metal: Metal) {
         );
     }
 
-    let stops = [metal.light, metal.mid, metal.dark];
     frame.fill(
         &Path::circle(g.c, g.case),
-        metal_fill(g.c, g.case, stops, false),
+        metal_bands(g.c, g.case, metal, false),
     );
     // A fine edge so the silhouette stays crisp on light and dark windows.
     frame.stroke(
@@ -344,40 +540,83 @@ pub fn draw_case(frame: &mut Frame, g: &Geom, metal: Metal) {
             .with_color(rgba(metal.dark, 0.55))
             .with_width(g.case * 0.006),
     );
-    // Polish: a soft highlight where the rounded bezel faces the light, and
-    // a fainter glow of reflected light opposite it.
+    feather(frame, &Path::circle(g.c, g.case), metal.dark);
+    // The lamp in the bezel: a highlight where it faces the light, and a
+    // fainter glow of reflected light opposite it. Each is a whole ring
+    // painted along the light, so it has no joins; rings of several widths
+    // fade it towards the bezel's edges. Polished, it is tight and bright;
+    // blasted, the same light spreads wide and thin.
     let crown = (g.case + g.dial * 1.035) / 2.0;
     let band = g.case - g.dial * 1.035;
-    for (centre, spread, alpha) in [(-FRAC_PI_4, 1.15, 0.55), (3.0 * FRAC_PI_4, 0.8, 0.16)] {
-        const STEPS: usize = 36;
-        for k in 0..STEPS {
-            let t = |i: usize| i as f32 / STEPS as f32 * 2.0 - 1.0;
-            let fall = (1.0 - t(k).abs()).powi(2);
-            // Slight overlap hides the joins between segments.
-            let (from, to) = (centre + spread * t(k), centre + spread * (t(k + 1) + 0.01));
-            let arc = Path::new(|b| {
-                b.move_to(g.polar(crown, from));
-                b.line_to(g.polar(crown, (from + to) / 2.0));
-                b.line_to(g.polar(crown, to));
-            });
-            frame.stroke(
-                &arc,
-                Stroke::default()
-                    .with_color(rgba(Color::WHITE, alpha * fall))
-                    .with_width(band * 0.30),
-            );
-        }
+    let polish = metal.polish.clamp(0.0, 1.0);
+    let sheen = |color: Color, near: f32, spread: f32, far: f32| {
+        // Brightness `turn` radians round the bezel from the light, as a
+        // stop along the light's axis.
+        let stop = |turn: f32, from_far: bool, peak: f32| {
+            let along = (1.0 - turn.cos()) / 2.0;
+            let fall = (1.0 - turn / if from_far { 0.8 } else { spread }).powi(2);
+            (
+                if from_far { 1.0 - along } else { along },
+                rgba(color, peak * fall),
+            )
+        };
+        across_light(
+            g.c,
+            crown,
+            &[
+                stop(0.0, false, near),
+                stop(spread * 0.25, false, near),
+                stop(spread * 0.5, false, near),
+                stop(spread * 0.75, false, near),
+                stop(spread, false, near),
+                stop(0.8, true, far),
+                stop(0.4, true, far),
+                stop(0.0, true, far),
+            ],
+        )
+    };
+    let strength = 0.30 + 0.70 * polish;
+    let spread = 1.15 + 0.45 * (1.0 - polish);
+    for (width, share) in [(0.66, 0.26), (0.42, 0.34), (0.22, 0.40)] {
+        let paint = sheen(
+            metal.glint(0.35),
+            0.66 * share * strength,
+            spread,
+            0.20 * share * strength,
+        );
+        ring(frame, g.c, crown, band * width, paint);
+    }
+    // A mirror finish also shows the lamp itself: a thin, hard glint.
+    let glint = polish * polish;
+    if glint > 0.0 {
+        ring(
+            frame,
+            g.c,
+            crown,
+            band * 0.07,
+            sheen(metal.glint(0.7), 0.80 * glint, 0.6, 0.0),
+        );
     }
     // Chamfer: a narrow band lit the other way, as if it slopes inwards.
     frame.fill(
         &Path::circle(g.c, g.dial * 1.035),
-        metal_fill(g.c, g.dial * 1.035, stops, true),
+        metal_bands(g.c, g.dial * 1.035, metal, true),
+    );
+    feather(
+        frame,
+        &Path::circle(g.c, g.dial * 1.035),
+        rgba(metal.dark, 0.5),
     );
     frame.stroke(
         &Path::circle(g.c, g.dial * 1.003),
         Stroke::default()
             .with_color(rgba(metal.dark, 0.8))
-            .with_width(g.dial * 0.007),
+            .with_width((g.dial * 0.007).max(1.2)),
+    );
+    feather(
+        frame,
+        &Path::circle(g.c, g.dial * 1.003),
+        rgba(metal.dark, 0.7),
     );
 }
 
@@ -548,8 +787,14 @@ pub fn draw_seconds_hand(frame: &mut Frame, r: f32, color: Color) {
 /// Draws a hand rotated by `angle` about `pivot`, with the shadow it casts
 /// from `height` (in dial radii `r`) above the dial, lit from the top left.
 /// Two passes approximate a soft penumbra.
+///
+/// `scatter` (0..1) is how far light travels beneath the dial's surface:
+/// it fills the shadow in from its edges, leaving it paler, wider and
+/// tinged with the warm light that comes back out.
+#[allow(clippy::too_many_arguments)]
 pub fn with_shadow(
     frame: &mut Frame,
+    scatter: f32,
     pivot: Point,
     r: f32,
     height: f32,
@@ -557,12 +802,23 @@ pub fn with_shadow(
     color: Color,
     draw: impl Fn(&mut Frame, Color, bool),
 ) {
-    for (spread, alpha) in [(1.35, 0.07), (1.0, 0.13)] {
+    let shade = lerp(Color::BLACK, SCATTERED_SHADE, scatter * 0.7);
+    let keep = 1.0 - 0.7 * scatter;
+    let passes = [
+        (2.3, 0.05 * scatter),
+        (1.7, 0.05 * scatter),
+        (1.35, 0.07 * keep),
+        (1.0, 0.13 * keep),
+    ];
+    for (spread, alpha) in passes {
+        if alpha <= 0.0 {
+            continue;
+        }
         let off = Vector::new(r * height * 0.55 * spread, r * height * spread);
         frame.with_save(|f| {
             f.translate(Vector::new(pivot.x, pivot.y) + off);
             f.rotate(angle);
-            draw(f, rgba(Color::BLACK, alpha), false);
+            draw(f, rgba(shade, alpha), false);
         });
     }
     frame.with_save(|f| {
@@ -611,6 +867,7 @@ pub const YELLOW_GOLD: Metal = Metal {
     mid: rgb(0xD9, 0xB2, 0x5E),
     dark: rgb(0x7C, 0x5A, 0x1E),
     bezel: rgb(0xA8, 0x82, 0x38),
+    polish: 1.0,
 };
 
 /// How brightly a facet facing `normal` (radians clockwise from 12, in dial
@@ -855,8 +1112,10 @@ impl Lance {
 }
 
 /// Hand in `metal`, rotated to `angle` about `pivot`, with its shadow.
+#[allow(clippy::too_many_arguments)]
 pub fn metal_hand(
     frame: &mut Frame,
+    scatter: f32,
     pivot: Point,
     r: f32,
     height: f32,
@@ -865,9 +1124,16 @@ pub fn metal_hand(
     draw: impl Fn(&mut Frame, Color, Facets),
 ) {
     let lit = facets(metal, angle);
-    with_shadow(frame, pivot, r, height, angle, metal.mid, |f, c, real| {
-        draw(f, c, real.then_some(lit))
-    });
+    with_shadow(
+        frame,
+        scatter,
+        pivot,
+        r,
+        height,
+        angle,
+        metal.mid,
+        |f, c, real| draw(f, c, real.then_some(lit)),
+    );
 }
 
 // ------------------------------------------------------------- subdials

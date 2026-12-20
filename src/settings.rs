@@ -33,6 +33,13 @@ pub struct WatchConfig {
     /// Show the date window on faces where it is optional (Guilloché).
     #[serde(default)]
     pub date: bool,
+    /// How matte the case is, 0..=1; None uses the global level.
+    #[serde(default)]
+    pub matte: Option<f32>,
+    /// How far light scatters beneath the dial, 0..=1; None uses the
+    /// global level.
+    #[serde(default)]
+    pub subsurface: Option<f32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -79,12 +86,36 @@ pub struct Settings {
     /// desktop show through around the watches.
     #[serde(default = "default_opacity")]
     pub opacity: f32,
+    /// How matte every case is: 0 leaves each metal as it comes, 1 is
+    /// fully blasted.
+    #[serde(default = "default_matte")]
+    pub matte: f32,
+    /// The home watch's own matte level.
+    #[serde(default)]
+    pub home_matte: Option<f32>,
+    /// How far light scatters beneath every dial's surface: 0 leaves the
+    /// dials opaque, 1 is the most translucent.
+    #[serde(default)]
+    pub subsurface: f32,
+    /// The home watch's own subsurface level.
+    #[serde(default)]
+    pub home_subsurface: Option<f32>,
+    /// Light the cases and dials by ray tracing, where there is a GPU.
+    #[serde(default)]
+    pub ray_traced: bool,
+    /// The room the ray-traced cases mirror: "studio" is computed, the
+    /// others are photographed ones.
+    #[serde(default = "default_room")]
+    pub room: String,
     /// Hide the menu row until the pointer is at the top edge.
     #[serde(default)]
     pub auto_hide: bool,
     /// Keep the settings for every watch and the window in the menu row.
     #[serde(default)]
     pub full_menu: bool,
+    /// Show quick styling controls over a watch after the pointer rests.
+    #[serde(default)]
+    pub hover_menu: bool,
 }
 
 fn version() -> u32 {
@@ -101,6 +132,16 @@ fn default_opacity() -> f32 {
 
 /// Below this the labels are lost against whatever is behind the window.
 pub const MIN_OPACITY: f32 = 0.2;
+
+/// A mirror polish all over reads as too shiny; real cases mix polished
+/// and satin surfaces.
+fn default_matte() -> f32 {
+    0.4
+}
+
+fn default_room() -> String {
+    "studio".into()
+}
 
 fn default_case() -> String {
     "original".into()
@@ -139,14 +180,14 @@ impl WatchSize {
 }
 
 /// First-run world: the system zone plus a spread of major cities.
-const DEFAULT_CITIES: &[(&str, &str)] = &[
-    ("London", "Europe/London"),
-    ("New York City", "America/New_York"),
-    ("Tokyo", "Asia/Tokyo"),
-    ("Beijing", "Asia/Shanghai"),
-    ("Chennai", "Asia/Kolkata"),
-    ("Kolkata", "Asia/Kolkata"),
-    ("Kathmandu", "Asia/Kathmandu"),
+const DEFAULT_CITIES: &[(&str, &str, &str)] = &[
+    ("London", "Europe/London", "guilloche"),
+    ("New York City", "America/New_York", "octogone"),
+    ("Tokyo", "Asia/Tokyo", "nuit"),
+    ("Beijing", "Asia/Shanghai", "opaline"),
+    ("Chennai", "Asia/Kolkata", "grande"),
+    ("Kolkata", "Asia/Kolkata", "quantieme"),
+    ("Kathmandu", "Asia/Kathmandu", "aviateur"),
 ];
 
 /// Look a city up by exact name within a zone; fall back to a bare zone.
@@ -167,16 +208,18 @@ impl Settings {
         let watches = DEFAULT_CITIES
             .iter()
             .enumerate()
-            .map(|(i, (name, tz))| WatchConfig {
+            .map(|(i, (name, tz, face))| WatchConfig {
                 id: i as u64 + 1,
                 city: find_city(name, tz),
                 label: None,
-                face: None,
+                face: Some((*face).into()),
                 case: None,
                 hands: None,
                 lettering: None,
                 dial: None,
                 date: false,
+                matte: None,
+                subsurface: None,
             })
             .collect();
         Self {
@@ -194,8 +237,15 @@ impl Settings {
             home_dial: None,
             home_date: false,
             opacity: default_opacity(),
+            matte: default_matte(),
+            subsurface: 0.0,
+            home_matte: None,
+            home_subsurface: None,
+            ray_traced: false,
+            room: default_room(),
             auto_hide: false,
             full_menu: false,
+            hover_menu: false,
         }
     }
 
@@ -203,7 +253,30 @@ impl Settings {
         self.watches.iter().map(|w| w.id).max().unwrap_or(0) + 1
     }
 
-    /// `FUSEAU_CONFIG_DIR` overrides the platform directory (previews, tests).
+    /// Everything under the gear back as it first was: the look shared by
+    /// all watches, and the window. The clocks stay: which cities, in what
+    /// order, their names, and the look each was given on its own.
+    pub fn reset_shared(&mut self) {
+        self.replace_shared(Self::first_run());
+    }
+
+    /// Undo a reset without overwriting later edits to a watch.
+    pub fn replace_shared(&mut self, fresh: Self) {
+        *self = Self {
+            home: self.home.take(),
+            watches: std::mem::take(&mut self.watches),
+            home_face: self.home_face.take(),
+            home_case: self.home_case.take(),
+            home_hands: self.home_hands.take(),
+            home_lettering: self.home_lettering.take(),
+            home_dial: self.home_dial.take(),
+            home_date: self.home_date,
+            home_matte: self.home_matte,
+            home_subsurface: self.home_subsurface,
+            ..fresh
+        };
+    }
+
     fn path() -> Option<PathBuf> {
         if let Some(dir) = std::env::var_os("FUSEAU_CONFIG_DIR") {
             return Some(PathBuf::from(dir).join("settings.ron"));
@@ -301,6 +374,38 @@ mod tests {
                 .unwrap();
         assert_eq!(s.watches[0].city.name, "Oslo");
         assert_eq!(s.next_id(), 4);
-        assert!(!s.auto_hide && !s.full_menu);
+        assert!(!s.auto_hide && !s.full_menu && !s.hover_menu);
+    }
+
+    #[test]
+    fn a_reset_keeps_the_clocks() {
+        let mut s = Settings::first_run();
+        s.watches.truncate(2);
+        s.watches[0].case = Some("gold".into());
+        s.watches[1].matte = Some(0.9);
+        s.home = Some(find_city("Paris", "Europe/Paris"));
+        s.home_dial = Some("salmon".into());
+        s.theme = "ivory".into();
+        s.case = "platinum".into();
+        s.size = WatchSize::Large;
+        s.matte = 0.9;
+        s.ray_traced = true;
+        s.room = "atrium".into();
+        s.full_menu = true;
+        let clocks = (s.home.clone(), s.watches.clone(), s.home_dial.clone());
+        s.reset_shared();
+        assert_eq!(
+            (s.home.clone(), s.watches.clone(), s.home_dial.clone()),
+            clocks
+        );
+        let fresh = Settings::first_run();
+        assert_eq!(
+            (&s.theme, &s.case, &s.room),
+            (&fresh.theme, &fresh.case, &fresh.room)
+        );
+        assert_eq!(
+            (s.size, s.matte, s.ray_traced, s.full_menu),
+            (fresh.size, fresh.matte, false, false)
+        );
     }
 }

@@ -15,6 +15,7 @@ use iced::{Color, Point, Size, Vector};
 use super::common::*;
 use super::face::Context;
 use super::fonts;
+use super::traced::{Ground, Shape};
 use crate::complications::{date_disc_offset, eight_day_reserve};
 
 const DIAL_CENTER: Color = rgb(0x1E, 0x1F, 0x23);
@@ -42,10 +43,15 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     let g = Geom::new(frame.size()).tinted(ctx.dial_tint(DIAL_CENTER));
     let r = g.dial;
 
-    draw_case(frame, &g, case);
-    radial_disc(frame, g.c, r, g.tint.of(DIAL_EDGE), g.tint.of(DIAL_CENTER));
+    if !ctx.traced {
+        draw_case(frame, &g, case);
+        radial_disc(frame, g.c, r, g.tint.of(DIAL_EDGE), g.tint.of(DIAL_CENTER));
+    }
     sunburst(frame, g.c, r, &g.tint);
-    inner_shadow(frame, g.c, r, r * 0.010, 0.30);
+    if !ctx.traced {
+        inner_shadow(frame, g.c, r, r * 0.010, 0.30);
+        subsurface(frame, g.c, r, g.tint.of(DIAL_CENTER), ctx.subsurface);
+    }
 
     // Minute track.
     for i in 0..60 {
@@ -271,7 +277,7 @@ impl Propeller {
 }
 
 pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
-    let cap = ctx.hand_metal(ctx.case_metal(STEEL));
+    let cap = ctx.hand_metal(ctx.furniture_metal(STEEL));
     let hand = ctx.hand_color(HAND);
     let lume = ctx.lume_inset(0.38);
     let g = Geom::new(frame.size());
@@ -291,6 +297,7 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     };
     with_shadow(
         frame,
+        ctx.subsurface,
         pc,
         r,
         0.005,
@@ -312,14 +319,29 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         tail: r * 0.10,
         lume,
     };
-    with_shadow(frame, g.c, r, 0.012, a.hour as f32, hand, |f, c, lit| {
-        hour.draw(f, c, lit)
-    });
-    with_shadow(frame, g.c, r, 0.018, a.minute as f32, hand, |f, c, lit| {
-        minute.draw(f, c, lit)
-    });
     with_shadow(
         frame,
+        ctx.subsurface,
+        g.c,
+        r,
+        0.012,
+        a.hour as f32,
+        hand,
+        |f, c, lit| hour.draw(f, c, lit),
+    );
+    with_shadow(
+        frame,
+        ctx.subsurface,
+        g.c,
+        r,
+        0.018,
+        a.minute as f32,
+        hand,
+        |f, c, lit| minute.draw(f, c, lit),
+    );
+    with_shadow(
+        frame,
+        ctx.subsurface,
         g.c,
         r,
         0.024,
@@ -329,4 +351,15 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     );
     draw_metal_cap(frame, g.c, r * 0.034, cap);
     draw_glare(frame, &g);
+}
+
+/// The case and the dial's ground, for the ray-traced renderer.
+pub fn ground(ctx: &Context) -> Ground {
+    let tint = ctx.dial_tint(DIAL_CENTER);
+    Ground {
+        case: ctx.case_metal(STEEL),
+        edge: tint.of(DIAL_EDGE),
+        centre: tint.of(DIAL_CENTER),
+        shape: Shape::Round,
+    }
 }

@@ -16,6 +16,7 @@ use iced::{Color, Point, Size};
 use super::common::*;
 use super::face::Context;
 use super::fonts;
+use super::traced::{Ground, Shape};
 use crate::complications::{MONTHS, Tourbillon, WEEKDAYS, moon_disc_angle};
 
 // Dial furniture, in dial radii from the centre.
@@ -56,12 +57,17 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     let r = g.dial;
 
     let case = ctx.case_metal(WHITE_GOLD);
-    draw_case(frame, &g, case);
+    if !ctx.traced {
+        draw_case(frame, &g, case);
 
-    // Chapter ring, then the engine-turned centre.
-    radial_disc(frame, g.c, r, g.tint.of(SILVER_EDGE), g.tint.of(SILVER_MID));
+        // Chapter ring, then the engine-turned centre.
+        radial_disc(frame, g.c, r, g.tint.of(SILVER_EDGE), g.tint.of(SILVER_MID));
+    }
     sunburst(frame, g.c, r, &g.tint);
-    inner_shadow(frame, g.c, r, r * 0.008, 0.12);
+    if !ctx.traced {
+        inner_shadow(frame, g.c, r, r * 0.008, 0.12);
+        subsurface(frame, g.c, r, g.tint.of(SILVER_MID), ctx.subsurface);
+    }
     draw_guilloche(frame, &g);
     draw_railway_track(frame, &g, ink);
     draw_roman_numerals(frame, &g, ink);
@@ -106,6 +112,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     let hand = Pomme::sub(s);
     with_shadow(
         frame,
+        ctx.subsurface,
         day_sub,
         r,
         0.006,
@@ -115,6 +122,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     );
     with_shadow(
         frame,
+        ctx.subsurface,
         date_sub,
         r,
         0.006,
@@ -844,12 +852,26 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
 
     let a = &ctx.angles;
     let (hour, minute) = (Pomme::hour(r), Pomme::minute(r, 0.90));
-    with_shadow(frame, g.c, r, 0.010, a.hour as f32, blued, |f, c, lit| {
-        hour.draw(f, c, lit.then_some(glint))
-    });
-    with_shadow(frame, g.c, r, 0.016, a.minute as f32, blued, |f, c, lit| {
-        minute.draw(f, c, lit.then_some(glint))
-    });
+    with_shadow(
+        frame,
+        ctx.subsurface,
+        g.c,
+        r,
+        0.010,
+        a.hour as f32,
+        blued,
+        |f, c, lit| hour.draw(f, c, lit.then_some(glint)),
+    );
+    with_shadow(
+        frame,
+        ctx.subsurface,
+        g.c,
+        r,
+        0.016,
+        a.minute as f32,
+        blued,
+        |f, c, lit| minute.draw(f, c, lit.then_some(glint)),
+    );
     ctx.hand_cap(frame, g.c, r * 0.036);
     draw_glare(frame, &g);
 }
@@ -896,5 +918,16 @@ impl iced::widget::canvas::Program<()> for Loupe<'_> {
         draw_tourbillon_aperture(&mut frame, &magnified, WHITE_GOLD);
         draw_mechanism(&mut frame, &self.0, g.c, radius);
         vec![frame.into_geometry()]
+    }
+}
+
+/// The case and the dial's ground, for the ray-traced renderer.
+pub fn ground(ctx: &Context) -> Ground {
+    let tint = ctx.dial_tint(SILVER_MID);
+    Ground {
+        case: ctx.case_metal(WHITE_GOLD),
+        edge: tint.of(SILVER_EDGE),
+        centre: tint.of(SILVER_MID),
+        shape: Shape::Round,
     }
 }

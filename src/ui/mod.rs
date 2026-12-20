@@ -14,3 +14,4 @@ mod opaline;
 mod plongeur;
 mod quantieme;
 pub mod theme;
+pub mod traced;

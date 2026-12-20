@@ -10,6 +10,7 @@ use iced::widget::canvas::{Frame, Path, Stroke};
 use super::common::*;
 use super::face::Context;
 use super::fonts;
+use super::traced::{Ground, Shape};
 
 const OPALINE_CENTER: Color = rgb(0xF6, 0xF2, 0xE9);
 const OPALINE_EDGE: Color = rgb(0xDF, 0xD9, 0xCB);
@@ -22,19 +23,25 @@ const SECONDS_R: f32 = 0.21;
 pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     let print = ctx.print(PRINT);
     let case = ctx.case_metal(YELLOW_GOLD);
+    let indices = ctx.furniture_metal(YELLOW_GOLD);
     let g = Geom::new(frame.size()).tinted(ctx.dial_tint(OPALINE_CENTER));
     let r = g.dial;
 
-    draw_case(frame, &g, case);
-    radial_disc(
-        frame,
-        g.c,
-        r,
-        g.tint.of(OPALINE_EDGE),
-        g.tint.of(OPALINE_CENTER),
-    );
+    if !ctx.traced {
+        draw_case(frame, &g, case);
+        radial_disc(
+            frame,
+            g.c,
+            r,
+            g.tint.of(OPALINE_EDGE),
+            g.tint.of(OPALINE_CENTER),
+        );
+    }
     sunburst(frame, g.c, r, &g.tint);
-    inner_shadow(frame, g.c, r, r * 0.008, 0.10);
+    if !ctx.traced {
+        inner_shadow(frame, g.c, r, r * 0.008, 0.10);
+        subsurface(frame, g.c, r, g.tint.of(OPALINE_CENTER), ctx.subsurface);
+    }
 
     // Printed minute track: fine ticks between two rings.
     let (inner, outer) = (r * 0.925, r * 0.965);
@@ -61,11 +68,11 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
             0 => {
                 for side in [-1.0, 1.0] {
                     let da = side * 0.034;
-                    applied_baton(frame, g.c, r * 0.81, a + da, len, w * 0.85, case);
+                    applied_baton(frame, g.c, r * 0.81, a + da, len, w * 0.85, indices);
                 }
             }
             6 => {}
-            _ => applied_baton(frame, g.c, r * 0.83, a, len, w, case),
+            _ => applied_baton(frame, g.c, r * 0.83, a, len, w, indices),
         }
     }
 
@@ -100,8 +107,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
 }
 
 pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
-    let case = ctx.case_metal(YELLOW_GOLD);
-    let hands = ctx.hand_metal(case);
+    let hands = ctx.hand_metal(ctx.furniture_metal(YELLOW_GOLD));
     let g = Geom::new(frame.size());
     let r = g.dial;
     let a = &ctx.angles;
@@ -110,6 +116,7 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let sc = g.at(0.0, SECONDS_Y);
     with_shadow(
         frame,
+        ctx.subsurface,
         sc,
         r,
         0.006,
@@ -129,12 +136,37 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         width: r * 0.052,
         tail: r * 0.10,
     };
-    metal_hand(frame, g.c, r, 0.012, a.hour as f32, hands, |f, c, lit| {
-        hour.draw(f, c, lit)
-    });
-    metal_hand(frame, g.c, r, 0.018, a.minute as f32, hands, |f, c, lit| {
-        minute.draw(f, c, lit)
-    });
+    metal_hand(
+        frame,
+        ctx.subsurface,
+        g.c,
+        r,
+        0.012,
+        a.hour as f32,
+        hands,
+        |f, c, lit| hour.draw(f, c, lit),
+    );
+    metal_hand(
+        frame,
+        ctx.subsurface,
+        g.c,
+        r,
+        0.018,
+        a.minute as f32,
+        hands,
+        |f, c, lit| minute.draw(f, c, lit),
+    );
     draw_metal_cap(frame, g.c, r * 0.030, hands);
     draw_glare(frame, &g);
+}
+
+/// The case and the dial's ground, for the ray-traced renderer.
+pub fn ground(ctx: &Context) -> Ground {
+    let tint = ctx.dial_tint(OPALINE_CENTER);
+    Ground {
+        case: ctx.case_metal(YELLOW_GOLD),
+        edge: tint.of(OPALINE_EDGE),
+        centre: tint.of(OPALINE_CENTER),
+        shape: Shape::Round,
+    }
 }

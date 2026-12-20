@@ -8,6 +8,12 @@ The Fuseau code licenses apply to the project’s own code. Bundled assets and d
 
 Fuseau combines the cities15000, admin1CodesASCII and countryInfo tables. It omits records without a time zone, selects fields, rounds coordinates to three decimal places, adds search aliases, and sorts by population. The result is distributed as assets/cities.tsv and embedded in the executable. See tools/build_cities.py for the conversion.
 
+## Rooms
+
+The rooms the ray-traced cases mirror are high-dynamic-range panoramas from [Poly Haven](https://polyhaven.com/hdris), released under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/): Photo Studio 01, Studio Small 02, Studio Small 08, Photo Studio Broadway Hall and Paul Lobe Haus.
+
+Fuseau turns each to the watch's point of view, evens out its brightness, caps its lamps and reduces it to a 256 × 128 map with five blurrier levels. The results are distributed as assets/environments/*.env and embedded in the executable. See tools/make_environments.py for the conversion.
+
 ## Typefaces
 
 Copyright 2015 the Cormorant Project Authors (github.com/CatharsisFonts/Cormorant).

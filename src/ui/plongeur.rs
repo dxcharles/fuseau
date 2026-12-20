@@ -11,6 +11,7 @@ use iced::{Color, Point, Size, Vector};
 use super::common::*;
 use super::face::Context;
 use super::fonts;
+use super::traced::{Ground, Shape};
 use crate::complications::date_disc_offset;
 
 const DIAL_CENTER: Color = rgb(0x1C, 0x1D, 0x21);
@@ -30,12 +31,19 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     let g = Geom::new(frame.size()).tinted(ctx.dial_tint(DIAL_CENTER));
     let r = g.dial * OPENING;
 
-    draw_case(frame, &g, case);
-    draw_bezel(frame, &g, case);
+    if !ctx.traced {
+        draw_case(frame, &g, case);
+    }
+    draw_bezel(frame, &g, case, ctx.engraving(ENGRAVING), ctx.traced);
 
-    radial_disc(frame, g.c, r, g.tint.of(DIAL_EDGE), g.tint.of(DIAL_CENTER));
+    if !ctx.traced {
+        radial_disc(frame, g.c, r, g.tint.of(DIAL_EDGE), g.tint.of(DIAL_CENTER));
+    }
     sunburst(frame, g.c, r, &g.tint);
-    inner_shadow(frame, g.c, r, r * 0.012, 0.30);
+    if !ctx.traced {
+        inner_shadow(frame, g.c, r, r * 0.012, 0.30);
+        subsurface(frame, g.c, r, g.tint.of(DIAL_CENTER), ctx.subsurface);
+    }
 
     for i in 0..60 {
         let a = i as f32 / 60.0 * TAU;
@@ -147,26 +155,30 @@ pub fn date_discs(size: Size, ctx: &Context) -> Vec<DateDisc> {
 
 /// The timing bezel: a black insert engraved with a sixty-minute scale,
 /// graduated minute by minute for the first quarter of an hour.
-fn draw_bezel(frame: &mut Frame, g: &Geom, case: Metal) {
+fn draw_bezel(frame: &mut Frame, g: &Geom, case: Metal, engraving: Color, traced: bool) {
     let outer = g.dial;
     let inner = g.dial * OPENING * 1.03;
     let mid = (outer + inner) / 2.0;
     let band = outer - inner;
-    frame.fill(&Path::circle(g.c, outer), INSERT);
-    // A soft sheen on the upper left of the insert.
-    frame.fill(
-        &Path::circle(g.c, outer),
-        metal_fill(
-            g.c,
-            outer,
-            [
-                rgba(Color::WHITE, 0.10),
-                rgba(Color::WHITE, 0.0),
-                rgba(Color::BLACK, 0.25),
-            ],
-            false,
-        ),
-    );
+    // Ray-traced, only the engraving is left to draw.
+    if !traced {
+        frame.fill(&Path::circle(g.c, outer), INSERT);
+        // A soft sheen on the upper left of the insert.
+        frame.fill(
+            &Path::circle(g.c, outer),
+            metal_fill(
+                g.c,
+                outer,
+                [
+                    rgba(Color::WHITE, 0.10),
+                    rgba(Color::WHITE, 0.0),
+                    rgba(Color::BLACK, 0.25),
+                ],
+                false,
+            ),
+        );
+        feather(frame, &Path::circle(g.c, outer), INSERT);
+    }
 
     for i in 0..60 {
         let a = i as f32 / 60.0 * TAU;
@@ -177,7 +189,7 @@ fn draw_bezel(frame: &mut Frame, g: &Geom, case: Metal) {
                 b.line_to(g.polar(mid + band * 0.36, 0.095));
                 b.close();
             });
-            frame.fill(&tri, ENGRAVING);
+            frame.fill(&tri, engraving);
             frame.fill(
                 &Path::circle(g.polar(mid + band * 0.10, 0.0), band * 0.13),
                 LUME,
@@ -193,38 +205,58 @@ fn draw_bezel(frame: &mut Frame, g: &Geom, case: Metal) {
                     Point::ORIGIN,
                     band * 0.56,
                     0.15,
-                    ENGRAVING,
+                    engraving,
                 );
             });
         } else if i % 5 == 0 {
             frame.stroke(
                 &Path::line(g.polar(mid - band * 0.27, a), g.polar(mid + band * 0.27, a)),
                 Stroke::default()
-                    .with_color(ENGRAVING)
+                    .with_color(engraving)
                     .with_width(band * 0.13),
             );
         } else if i < 15 {
             frame.stroke(
                 &Path::line(g.polar(mid + band * 0.02, a), g.polar(mid + band * 0.30, a)),
                 Stroke::default()
-                    .with_color(ENGRAVING)
+                    .with_color(engraving)
                     .with_width(band * 0.05),
             );
         }
     }
 
+    if traced {
+        return;
+    }
     // Polished lip between insert and dial.
-    let stops = [case.light, case.mid, case.dark];
     frame.fill(
         &Path::circle(g.c, inner),
-        metal_fill(g.c, inner, stops, true),
+        metal_bands(g.c, inner, case, true),
     );
+    feather(frame, &Path::circle(g.c, inner), rgba(case.dark, 0.5));
+    let edge = Path::circle(g.c, g.dial * OPENING * 1.003);
     frame.stroke(
-        &Path::circle(g.c, g.dial * OPENING * 1.003),
+        &edge,
         Stroke::default()
             .with_color(rgba(case.dark, 0.9))
-            .with_width(g.dial * 0.006),
+            .with_width((g.dial * 0.006).max(1.2)),
     );
+    feather(frame, &edge, rgba(case.dark, 0.7));
+}
+
+/// The case, the timing bezel's insert and the dial's ground, for the
+/// ray-traced renderer.
+pub fn ground(ctx: &Context) -> Ground {
+    let tint = ctx.dial_tint(DIAL_CENTER);
+    Ground {
+        case: ctx.case_metal(STEEL),
+        edge: tint.of(DIAL_EDGE),
+        centre: tint.of(DIAL_CENTER),
+        shape: Shape::Diver {
+            opening: OPENING,
+            insert: INSERT,
+        },
+    }
 }
 
 /// A sword hand: a polished blade around a luminous panel.
@@ -291,15 +323,36 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         tail: r * 0.10,
         lume,
     };
-    with_shadow(frame, g.c, r, 0.012, a.hour as f32, metal, |f, c, lit| {
-        hour.draw(f, c, lit)
-    });
-    with_shadow(frame, g.c, r, 0.018, a.minute as f32, metal, |f, c, lit| {
-        minute.draw(f, c, lit)
-    });
-    with_shadow(frame, g.c, r, 0.024, a.second as f32, metal, |f, c, lit| {
-        lollipop(f, r, c, lit)
-    });
+    with_shadow(
+        frame,
+        ctx.subsurface,
+        g.c,
+        r,
+        0.012,
+        a.hour as f32,
+        metal,
+        |f, c, lit| hour.draw(f, c, lit),
+    );
+    with_shadow(
+        frame,
+        ctx.subsurface,
+        g.c,
+        r,
+        0.018,
+        a.minute as f32,
+        metal,
+        |f, c, lit| minute.draw(f, c, lit),
+    );
+    with_shadow(
+        frame,
+        ctx.subsurface,
+        g.c,
+        r,
+        0.024,
+        a.second as f32,
+        metal,
+        |f, c, lit| lollipop(f, r, c, lit),
+    );
     draw_metal_cap(frame, g.c, r * 0.040, ctx.hand_metal(WHITE_GOLD));
     draw_glare(frame, &Geom { dial: r, ..g });
 }
