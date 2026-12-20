@@ -152,7 +152,8 @@ def linux(stage, out, version, arch):
     (share / "applications").mkdir()
     (share / "applications/fuseau.desktop").write_text(
         "[Desktop Entry]\nName=Fuseau\nType=Application\nExec=fuseau\nIcon=fuseau\n"
-        "Terminal=false\nCategories=Utility;Clock;\n", encoding="utf-8")
+        "Terminal=false\nCategories=Utility;Clock;\nStartupWMClass=fuseau\n",
+        encoding="utf-8")
     run("dpkg-deb", "--root-owner-group", "--build", root, f"{out}.deb")
     run("dpkg-deb", "--info", f"{out}.deb")
 

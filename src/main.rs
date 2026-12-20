@@ -30,12 +30,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             min_size: Some(iced::Size::new(340.0, 360.0)),
             icon: window_icon(),
             transparent: true,
+            platform_specific: platform_specific(),
             ..Default::default()
         });
     for font in ui::fonts::BUNDLED {
         app = app.font(font);
     }
     Ok(app.run()?)
+}
+
+/// On Linux, names the window `fuseau` (the X11 `WM_CLASS` and the Wayland
+/// app id). Without a name the taskbar can't match the window to
+/// `fuseau.desktop`, so it shows no app icon and offers no way to pin it.
+#[cfg(target_os = "linux")]
+fn platform_specific() -> iced::window::settings::PlatformSpecific {
+    iced::window::settings::PlatformSpecific {
+        application_id: "fuseau".into(),
+        ..Default::default()
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn platform_specific() -> iced::window::settings::PlatformSpecific {
+    Default::default()
 }
 
 /// Title-bar / taskbar icon (rendered by `cargo run --example make_icon`).
