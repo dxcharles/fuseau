@@ -206,17 +206,7 @@ impl App {
         )]
         .spacing(6);
         if let Some(id) = id {
-            if index > 1 {
-                actions = actions.push(chip(p, "Earlier", Message::Move(id, -1)));
-            }
-            if index < self.watches.len() {
-                actions = actions.push(chip(p, "Later", Message::Move(id, 1)));
-            }
-            content = content.push(actions).push(space().height(5)).push(chip(
-                p,
-                "Remove watch",
-                Message::Remove(id),
-            ));
+            content = content.push(actions.push(chip(p, "Remove watch", Message::Remove(id))));
         } else {
             if self.settings.home.is_some() {
                 actions = actions.push(chip(p, "Use system", Message::ResetHome));
@@ -227,15 +217,16 @@ impl App {
         let done = container(pill(p, "Done", "Enter", Message::Done))
             .center_x(Fill)
             .padding([if size.height < 500. { 6 } else { 14 }, 0]);
+        let width = if wide {
+            374.
+        } else {
+            (size.width - 24.).min(440.)
+        };
         let controls = container(column![
             scrollable(container(content).padding([16, 18]).width(Fill)).height(Fill),
             done,
         ])
-        .width(if wide {
-            374.
-        } else {
-            (size.width - 24.).min(440.)
-        })
+        .width(width)
         .height(if wide {
             (size.height - 98.).min(612.)
         } else {
@@ -253,35 +244,39 @@ impl App {
             },
             ..Default::default()
         });
+        // Stepping through the watches sits on the panel it changes.
+        let nav = container(
+            row![
+                chip(p, "Previous", Message::StepEditor(-1)),
+                space::horizontal(),
+                text(format!("{} / {}", index + 1, self.watches.len() + 1))
+                    .size(13)
+                    .color(p.muted),
+                space::horizontal(),
+                chip(p, "Next", Message::StepEditor(1))
+            ]
+            .align_y(Center),
+        )
+        .width(width);
         let body: Element<'a, Message> = if wide {
-            row![preview, controls].align_y(Center).spacing(32).into()
+            row![preview, column![nav, controls].spacing(8)]
+                .align_y(Center)
+                .spacing(32)
+                .into()
         } else {
-            column![preview, controls].align_x(Center).spacing(8).into()
-        };
-        let nav = row![
-            chip(p, "Previous", Message::StepEditor(-1)),
-            text(format!("{} / {}", index + 1, self.watches.len() + 1))
-                .size(13)
-                .color(p.muted),
-            chip(p, "Next", Message::StepEditor(1))
-        ]
-        .spacing(10)
-        .align_y(Center);
-        opaque(
-            container(
-                column![
-                    container(nav).max_width(940).width(Fill),
-                    container(body).center(Fill)
-                ]
+            column![nav, preview, controls]
                 .align_x(Center)
-                .spacing(8),
-            )
-            .padding(if wide { 24 } else { 12 })
-            .center(Fill)
-            .style(move |_| container::Style {
-                background: Some(p.background.into()),
-                ..Default::default()
-            }),
+                .spacing(8)
+                .into()
+        };
+        opaque(
+            container(body)
+                .padding(if wide { 24 } else { 12 })
+                .center(Fill)
+                .style(move |_| container::Style {
+                    background: Some(p.background.into()),
+                    ..Default::default()
+                }),
         )
     }
 }
