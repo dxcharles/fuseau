@@ -185,6 +185,10 @@ impl App {
         // Last, and apart: it undoes everything above at once.
         let content = content.push(space().height(6)).push(
             row![
+                // The version a release is tagged with.
+                text(concat!("Fuseau ", env!("CARGO_PKG_VERSION")))
+                    .size(12)
+                    .color(p.muted),
                 space::horizontal(),
                 chip(p, "Reset shared settings", Message::ResetSettings),
             ]

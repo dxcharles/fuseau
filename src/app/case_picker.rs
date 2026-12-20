@@ -30,6 +30,39 @@ impl CaseTarget {
     }
 }
 
+/// What the dialog is choosing a colour for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    Case,
+    Hands,
+    Lettering,
+    Dial,
+}
+
+impl Part {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Case => "Case color",
+            Self::Hands => "Hands color",
+            Self::Lettering => "Lettering color",
+            Self::Dial => "Dial color",
+        }
+    }
+}
+
+/// The options of a row of dots, with a last one for a custom colour: the
+/// chosen one, if a custom colour is chosen.
+pub(super) fn with_custom<T: Copy>(
+    options: &[T],
+    selected: Option<T>,
+    custom: fn([u8; 3]) -> T,
+    is_custom: fn(T) -> bool,
+) -> Vec<T> {
+    let mut options = options.to_vec();
+    options.push(selected.filter(|&s| is_custom(s)).unwrap_or(custom([0; 3])));
+    options
+}
+
 pub(super) fn case_swatches<'a>(
     p: Palette,
     selected: Option<CaseMetal>,
@@ -95,33 +128,67 @@ impl Hsv {
 
 pub(super) struct CasePicker {
     pub(super) target: CaseTarget,
+    pub(super) part: Part,
     pub(super) dial: canvas::Cache,
     hsv: Hsv,
     hex: String,
 }
 
 impl CasePicker {
-    pub(super) fn new(target: CaseTarget, color: Color) -> Self {
+    pub(super) fn new(target: CaseTarget, part: Part, color: Color) -> Self {
         Self {
             target,
+            part,
             dial: canvas::Cache::new(),
             hsv: Hsv::from_color(color, 0.),
             hex: color.to_string().to_uppercase(),
         }
     }
 
-    pub(super) fn valid_case(&self) -> Option<CaseMetal> {
+    /// The colour typed in the hex field, if it is one.
+    pub(super) fn valid(&self) -> Option<[u8; 3]> {
         let hex = self.hex.trim();
         if hex.starts_with('#') {
-            CaseMetal::from_id(hex)
+            crate::ui::face::parse_hex(hex)
         } else {
-            CaseMetal::from_id(&format!("#{hex}"))
+            crate::ui::face::parse_hex(&format!("#{hex}"))
         }
     }
 
-    pub(super) fn preview_case(&self) -> CaseMetal {
+    /// The colour under the handles.
+    pub(super) fn preview(&self) -> [u8; 3] {
         let [r, g, b, _] = self.hsv.color().into_rgba8();
-        CaseMetal::Custom([r, g, b])
+        [r, g, b]
+    }
+
+    #[cfg(test)]
+    pub(super) fn preview_case(&self) -> CaseMetal {
+        CaseMetal::Custom(self.preview())
+    }
+
+    /// The message that gives the watch, or all of them, this colour.
+    pub(super) fn choose(&self, rgb: [u8; 3]) -> Message {
+        let id = match self.target {
+            CaseTarget::Watch(id) => id,
+            CaseTarget::All => None,
+        };
+        match self.part {
+            Part::Case => self.target.choose(CaseMetal::Custom(rgb)),
+            Part::Hands => Message::SetWatchHands(id, Finish::Custom(rgb)),
+            Part::Lettering => Message::SetWatchLettering(id, Finish::Custom(rgb)),
+            Part::Dial => Message::SetWatchDial(id, DialColor::Custom(rgb)),
+        }
+    }
+
+    /// The watch's look with the colour under the handles tried on.
+    pub(super) fn try_on(&self, ctx: &mut Context<'_>) {
+        let rgb = self.preview();
+        match self.part {
+            Part::Case => ctx.case = CaseMetal::Custom(rgb).metal(),
+            Part::Hands => ctx.hands = Finish::Custom(rgb),
+            Part::Lettering => ctx.lettering = Finish::Custom(rgb),
+            Part::Dial => ctx.dial = DialColor::Custom(rgb),
+        }
     }
 
     pub(super) fn change(&mut self, message: Message) {
@@ -134,14 +201,14 @@ impl CasePicker {
             }
             Message::CaseHex(hex) => {
                 self.hex = hex;
-                if let Some(CaseMetal::Custom([r, g, b])) = self.valid_case() {
+                if let Some([r, g, b]) = self.valid() {
                     self.hsv = Hsv::from_color(Color::from_rgb8(r, g, b), self.hsv.h);
                 }
                 return;
             }
             _ => return,
         }
-        self.hex = self.preview_case().id();
+        self.hex = crate::ui::face::hex_id(self.preview());
     }
 }
 
@@ -168,7 +235,7 @@ impl App {
             (size.height - if compact { 252. } else { 348. }).clamp(94., 270.)
         };
         let preview = self.face_view(watch, side, false, Some(picker));
-        let valid = picker.valid_case().is_some();
+        let valid = picker.valid().is_some();
         let all = matches!(picker.target, CaseTarget::All);
         let title = if all { "All watches" } else { &watch.title };
         let input = text_input("#RRGGBB", &picker.hex)
@@ -234,7 +301,7 @@ impl App {
             });
         let controls = column![
             row![
-                text("Case color")
+                text(picker.part.title())
                     .size(23)
                     .font(fonts::LABEL_ITALIC)
                     .color(p.label),

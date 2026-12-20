@@ -5,17 +5,17 @@ use iced::widget::column;
 impl Watch {
     fn low_contrast(&self) -> bool {
         let dark = self.face == FaceKind::Nuit
-            || self.dial_color == DialColor::Black
+            || self.dial_color.dark()
             || (self.dial_color == DialColor::Original
                 && matches!(
                     self.face,
                     FaceKind::Aviateur | FaceKind::Plongeur | FaceKind::Octogone
                 ));
-        dark && (self.dark_hands() || self.lettering == Finish::Black)
+        dark && (self.dark_hands() || self.lettering.dark())
     }
 
     pub(super) fn dark_hands(&self) -> bool {
-        matches!(self.hands, Finish::Black | Finish::Blued)
+        self.hands.dark()
             || (self.hands == Finish::Original
                 && matches!(
                     self.face,
@@ -49,19 +49,29 @@ impl App {
             swatches(
                 p,
                 "Hands",
-                &Finish::ALL,
+                &with_custom(&Finish::ALL, Some(w.hands), Finish::Custom, |f| {
+                    matches!(f, Finish::Custom(_))
+                }),
                 |f| (f.name(), f.metal()),
                 Some(w.hands),
-                move |f| Message::SetWatchHands(id, f),
+                move |f| match f {
+                    Finish::Custom(_) => Message::OpenColorPicker(Part::Hands, id),
+                    _ => Message::SetWatchHands(id, f),
+                },
                 look
             ),
             swatches(
                 p,
                 "Lettering",
-                &Finish::LETTERING,
+                &with_custom(&Finish::LETTERING, Some(w.lettering), Finish::Custom, |f| {
+                    matches!(f, Finish::Custom(_))
+                }),
                 |f| (f.name(), f.metal()),
                 Some(w.lettering),
-                move |f| Message::SetWatchLettering(id, f),
+                move |f| match f {
+                    Finish::Custom(_) => Message::OpenColorPicker(Part::Lettering, id),
+                    _ => Message::SetWatchLettering(id, f),
+                },
                 look
             ),
         ]
@@ -72,7 +82,12 @@ impl App {
             pickers.push(swatches(
                 p,
                 "Dial",
-                &DialColor::ALL,
+                &with_custom(
+                    &DialColor::ALL,
+                    Some(w.dial_color),
+                    DialColor::Custom,
+                    |d| matches!(d, DialColor::Custom(_)),
+                ),
                 |d| {
                     let metal = d.color().map(|c| Metal {
                         light: Color {
@@ -94,7 +109,10 @@ impl App {
                     (d.name(), metal)
                 },
                 Some(w.dial_color),
-                move |d| Message::SetWatchDial(id, d),
+                move |d| match d {
+                    DialColor::Custom(_) => Message::OpenColorPicker(Part::Dial, id),
+                    _ => Message::SetWatchDial(id, d),
+                },
                 look,
             ))
         } else {

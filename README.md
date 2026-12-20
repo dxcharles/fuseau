@@ -50,7 +50,7 @@ The first build downloads dependencies. City search and timekeeping run offline.
 
 - Click a dial or its **Edit** button to open a live preview. Use **Ctrl+E** or **⌘E** to edit the watch under the pointer or the first watch. The Left and Right arrows switch watches. Press **Enter** or **Escape**, or click **Done** at the bottom of the controls, to return to the grid. Preset changes save as you go.
 - Choose the face, case, hands, lettering and dial beside the preview. On narrow windows the controls scroll below the watch. Guilloché offers an optional date window. On a dark dial, **Improve contrast** can lighten hard-to-read hands or lettering.
-- Under **Case**, choose **Midnight Blue** or click the multicolor **+** for a custom finish. Pick a hue on the strip, then drag right for more saturation or up for more brightness. You can also enter a six-digit sRGB hex value such as `#192E52`. **Apply** saves the preview. **Cancel** or Escape discards it.
+- Under **Case**, choose **Midnight Blue** or click the multicolor **+** for a custom finish. Pick a hue on the strip, then drag right for more saturation or up for more brightness. You can also enter a six-digit sRGB hex value such as `#192E52`. **Apply** saves the preview. **Cancel** or Escape discards it. **Hands**, **Lettering** and **Dial** each end in the same **+**, for any color on that watch. Custom lettering is printed exactly as chosen.
 - For quick edits, open the gear and turn on **Window → Watch hover menu**. This option is off by default. Rest the pointer on a watch to change its face and finishes, or click **Edit** for the full editor.
 
 ![Midnight Blue on the Émail watch in the custom case color picker](docs/case-picker.png)
@@ -80,7 +80,7 @@ The first build downloads dependencies. City search and timekeeping run offline.
 | Aviateur | Luminous numerals, date and an eight-day reserve |
 | Plongeur | Minute bezel and luminous markers |
 
-All ten faces support custom cases and hand finishes. Nine offer alternate dial colors. Nuit keeps its starry dial.
+All ten faces support custom cases, hands and lettering. Nine offer alternate dial colors, including any custom one. Nuit keeps its starry dial.
 
 ![Opaline with a salmon dial, Guilloché in black with rose-gold hands and a date, and Bauhaus in champagne](docs/dials.png)
 

@@ -977,3 +977,49 @@ fn narrow_traced_case_stays_round() {
         "{width} by {height}"
     );
 }
+
+#[test]
+fn hands_lettering_and_dial_take_custom_colours() {
+    let mut app = scene();
+    let _ = app.update(Message::Edit(1));
+    for (part, hex) in [
+        (Part::Hands, "#D2691E"),
+        (Part::Lettering, "#F0E0A0"),
+        (Part::Dial, "#0B4A45"),
+    ] {
+        let _ = app.update(Message::OpenColorPicker(part, Some(1)));
+        // Escape leaves the watch as it was.
+        let _ = app.update(Message::PickHue(0.9));
+        let _ = app.update(Message::CloseSearch);
+        assert!(app.case_picker.is_none());
+        let _ = app.update(Message::OpenColorPicker(part, Some(1)));
+        let _ = app.update(Message::CaseHex(hex.into()));
+        let _ = app.update(Message::ApplyCase);
+        assert!(app.case_picker.is_none() && app.editing == Some(1));
+    }
+    let w = &app.watches[0];
+    assert_eq!(w.hands, Finish::Custom([0xD2, 0x69, 0x1E]));
+    assert_eq!(w.lettering, Finish::Custom([0xF0, 0xE0, 0xA0]));
+    assert_eq!(w.dial_color, DialColor::Custom([0x0B, 0x4A, 0x45]));
+    assert_eq!(w.case, CaseMetal::Original);
+    // Only that watch, and it is what the settings file keeps.
+    assert_eq!(app.watches[1].hands, Finish::Original);
+    assert_eq!(app.settings.watches[0].dial.as_deref(), Some("#0B4A45"));
+    let again = App::from_settings(
+        SmoothClock::new(),
+        "2026-05-18T17:09:37Z".parse().unwrap(),
+        TimeZone::get("America/Los_Angeles").unwrap(),
+        app.settings.clone(),
+        false,
+    );
+    assert_eq!(
+        again.watches[0].lettering,
+        Finish::Custom([0xF0, 0xE0, 0xA0])
+    );
+    // Reopening starts from the colour it has.
+    let _ = app.update(Message::OpenColorPicker(Part::Dial, Some(1)));
+    assert_eq!(
+        app.case_picker.as_ref().unwrap().preview(),
+        [0x0B, 0x4A, 0x45]
+    );
+}

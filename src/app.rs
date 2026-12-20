@@ -24,7 +24,7 @@ use crate::ui::theme::{Palette, ThemeKind};
 use crate::ui::traced;
 
 mod case_picker;
-use case_picker::{CasePicker, CaseTarget, case_swatches};
+use case_picker::{CasePicker, CaseTarget, Part, case_swatches, with_custom};
 mod editor;
 mod menu_bar;
 mod settings_panel;
@@ -330,6 +330,8 @@ pub enum Message {
     /// Set one watch's case metal (None: the home watch).
     SetWatchCase(Option<u64>, CaseMetal),
     OpenCasePicker(CaseTarget),
+    /// The same dialog, for one watch's hands, lettering or dial.
+    OpenColorPicker(Part, Option<u64>),
     PickHue(f32),
     PickTone(f32, f32),
     CaseHex(String),
@@ -797,7 +799,7 @@ impl App {
             Message::ImproveContrast(id) => {
                 if let Some(w) = self.watch_mut(id) {
                     let fix_hands = w.dark_hands();
-                    if w.lettering == Finish::Black {
+                    if w.lettering.dark() {
                         let _ = self.update(Message::SetWatchLettering(id, Finish::Original));
                     }
                     if fix_hands {
@@ -998,7 +1000,25 @@ impl App {
                 self.hover = None;
                 let watch = self.picker_watch(target);
                 let color = watch.face.ground(&self.context(watch)).case.mid;
-                self.case_picker = Some(CasePicker::new(target, color));
+                self.case_picker = Some(CasePicker::new(target, Part::Case, color));
+            }
+            Message::OpenColorPicker(part, id) => {
+                self.cancel_drag();
+                self.hover = None;
+                let target = CaseTarget::Watch(id);
+                let watch = self.picker_watch(target);
+                // Start from the colour it has, where that is known.
+                let finish = |f: Finish, or: Color| f.metal().map_or(or, |m| m.mid);
+                let color = match part {
+                    Part::Case => watch.face.ground(&self.context(watch)).case.mid,
+                    Part::Hands => finish(watch.hands, Color::from_rgb8(0x2A, 0x4B, 0x8D)),
+                    Part::Lettering => finish(watch.lettering, Color::from_rgb8(0x8D, 0x2A, 0x2A)),
+                    Part::Dial => watch
+                        .dial_color
+                        .color()
+                        .unwrap_or(Color::from_rgb8(0x1F, 0x4E, 0x46)),
+                };
+                self.case_picker = Some(CasePicker::new(target, part, color));
             }
             Message::PickHue(_) | Message::PickTone(_, _) | Message::CaseHex(_) => {
                 if let Some(picker) = &mut self.case_picker {
@@ -1007,9 +1027,9 @@ impl App {
             }
             Message::ApplyCase => {
                 if let Some(picker) = &self.case_picker
-                    && let Some(case) = picker.valid_case()
+                    && let Some(rgb) = picker.valid()
                 {
-                    let action = picker.target.choose(case);
+                    let action = picker.choose(rgb);
                     self.case_picker = None;
                     return self.update(action);
                 }
@@ -1384,7 +1404,7 @@ impl App {
     ) -> Element<'a, Message> {
         let mut ctx = self.context(w);
         let (dial, scene) = if let Some(picker) = picker {
-            ctx.case = picker.preview_case().metal();
+            picker.try_on(&mut ctx);
             let scene = ctx.traced.then(|| {
                 traced::Scene::new(w.id, w.face.ground(&ctx), w.subsurface, self.room()).preview()
             });
@@ -2054,7 +2074,7 @@ fn dial_color(id: Option<&str>) -> DialColor {
 /// As `finish`, among those offered for lettering.
 fn lettering(id: Option<&str>) -> Finish {
     let finish = finish(id);
-    if Finish::LETTERING.contains(&finish) {
+    if Finish::LETTERING.contains(&finish) || matches!(finish, Finish::Custom(_)) {
         finish
     } else {
         Finish::Original
@@ -2090,7 +2110,10 @@ fn swatches<'a, T: Copy + PartialEq>(
         });
         let chosen = selected == Some(c);
         let action = on_select(c);
-        let custom = matches!(action, Message::OpenCasePicker(_));
+        let custom = matches!(
+            action,
+            Message::OpenCasePicker(_) | Message::OpenColorPicker(..)
+        );
         let fill = if custom && !chosen {
             Some(case_picker::spectrum().into())
         } else {

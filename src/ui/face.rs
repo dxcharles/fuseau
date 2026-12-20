@@ -16,7 +16,7 @@ use std::time::Instant;
 
 use super::common::{
     BLACK_STEEL, BLACK_STEEL_MATTE, BLACK_STEEL_POLISHED, BLUED_LIGHT, BLUED_STEEL, PLATINUM,
-    ROSE_GOLD, Tint, YELLOW_GOLD, draw_cap, draw_metal_cap, lerp,
+    ROSE_GOLD, Tint, YELLOW_GOLD, draw_cap, draw_metal_cap, lerp, luminance,
 };
 use super::{
     aviateur, bauhaus, email, grand, guilloche, nuit, octogone, opaline, plongeur, quantieme,
@@ -157,6 +157,21 @@ impl std::fmt::Display for FaceKind {
     }
 }
 
+/// A custom colour as it is stored and typed: `#RRGGBB`.
+pub fn hex_id([r, g, b]: [u8; 3]) -> String {
+    format!("#{r:02X}{g:02X}{b:02X}")
+}
+
+/// The colour `#RRGGBB` names, if it is exactly that.
+pub fn parse_hex(id: &str) -> Option<[u8; 3]> {
+    let hex = id.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let [_, r, g, b] = u32::from_str_radix(hex, 16).ok()?.to_be_bytes();
+    Some([r, g, b])
+}
+
 /// The metal of the case and of the dial furniture made to match it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CaseMetal {
@@ -194,18 +209,14 @@ impl CaseMetal {
             CaseMetal::BlackSteel => "black-steel",
             CaseMetal::MatteBlackSteel => "matte-black-steel",
             CaseMetal::MidnightBlue => "midnight-blue",
-            CaseMetal::Custom([r, g, b]) => return format!("#{r:02X}{g:02X}{b:02X}"),
+            CaseMetal::Custom(rgb) => return hex_id(rgb),
         }
         .into()
     }
 
     pub fn from_id(id: &str) -> Option<Self> {
-        if let Some(hex) = id.strip_prefix('#') {
-            if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return None;
-            }
-            let [_, r, g, b] = u32::from_str_radix(hex, 16).ok()?.to_be_bytes();
-            return Some(Self::Custom([r, g, b]));
+        if id.starts_with('#') {
+            return parse_hex(id).map(Self::Custom);
         }
         Self::ALL.into_iter().find(|m| m.id() == id)
     }
@@ -255,6 +266,8 @@ pub enum Finish {
     Black,
     Gold,
     RoseGold,
+    /// Lacquered in any colour.
+    Custom([u8; 3]),
 }
 
 impl Finish {
@@ -275,18 +288,32 @@ impl Finish {
     ];
 
     /// Stable id stored in settings.
-    pub fn id(self) -> &'static str {
+    pub fn id(self) -> String {
         match self {
             Finish::Original => "original",
             Finish::Blued => "blued",
             Finish::Black => "black",
             Finish::Gold => "gold",
             Finish::RoseGold => "rose-gold",
+            Finish::Custom(rgb) => return hex_id(rgb),
         }
+        .into()
     }
 
     pub fn from_id(id: &str) -> Option<Self> {
+        if id.starts_with('#') {
+            return parse_hex(id).map(Self::Custom);
+        }
         Self::ALL.into_iter().find(|f| f.id() == id)
+    }
+
+    /// Dark enough to be lost on a dark dial.
+    pub fn dark(self) -> bool {
+        match self {
+            Finish::Black | Finish::Blued => true,
+            Finish::Custom(rgb) => luminance(Color::from_rgb8(rgb[0], rgb[1], rgb[2])) < 0.3,
+            _ => false,
+        }
     }
 
     pub fn name(self) -> &'static str {
@@ -296,6 +323,7 @@ impl Finish {
             Finish::Black => "Black",
             Finish::Gold => "Gold",
             Finish::RoseGold => "Rose gold",
+            Finish::Custom(_) => "Custom color",
         }
     }
 
@@ -307,6 +335,7 @@ impl Finish {
             Finish::Black => Some(BLACK_STEEL),
             Finish::Gold => Some(YELLOW_GOLD),
             Finish::RoseGold => Some(ROSE_GOLD),
+            Finish::Custom(rgb) => Some(Metal::tinted(rgb)),
         }
     }
 }
@@ -323,6 +352,7 @@ pub enum DialColor {
     Champagne,
     Salmon,
     Black,
+    Custom([u8; 3]),
 }
 
 impl DialColor {
@@ -336,7 +366,7 @@ impl DialColor {
     ];
 
     /// Stable id stored in settings.
-    pub fn id(self) -> &'static str {
+    pub fn id(self) -> String {
         match self {
             DialColor::Original => "original",
             DialColor::White => "white",
@@ -344,11 +374,21 @@ impl DialColor {
             DialColor::Champagne => "champagne",
             DialColor::Salmon => "salmon",
             DialColor::Black => "black",
+            DialColor::Custom(rgb) => return hex_id(rgb),
         }
+        .into()
     }
 
     pub fn from_id(id: &str) -> Option<Self> {
+        if id.starts_with('#') {
+            return parse_hex(id).map(Self::Custom);
+        }
         Self::ALL.into_iter().find(|d| d.id() == id)
+    }
+
+    /// Dark enough to want pale hands and lettering.
+    pub fn dark(self) -> bool {
+        self.color().is_some_and(|c| luminance(c) < 0.45)
     }
 
     pub fn name(self) -> &'static str {
@@ -359,6 +399,7 @@ impl DialColor {
             DialColor::Champagne => "Champagne",
             DialColor::Salmon => "Salmon",
             DialColor::Black => "Black",
+            DialColor::Custom(_) => "Custom color",
         }
     }
 
@@ -372,16 +413,21 @@ impl DialColor {
             DialColor::Champagne => Some(rgb(0xE4, 0xD3, 0xA8)),
             DialColor::Salmon => Some(rgb(0xE4, 0xB6, 0x9E)),
             DialColor::Black => Some(rgb(0x1A, 0x1B, 0x1E)),
+            DialColor::Custom([r, g, b]) => Some(rgb(r, g, b)),
         }
     }
 
     /// The dial is brushed metal, with a sunray sheen. White and black
-    /// are lacquer or enamel, and have none.
+    /// are lacquer or enamel, and have none; nor has a custom colour as
+    /// pale or as dark as they are.
     pub fn sunray(self) -> bool {
-        !matches!(
-            self,
-            DialColor::Original | DialColor::White | DialColor::Black
-        )
+        match self {
+            DialColor::Original | DialColor::White | DialColor::Black => false,
+            DialColor::Custom(rgb) => {
+                (0.05..0.8).contains(&luminance(Color::from_rgb8(rgb[0], rgb[1], rgb[2])))
+            }
+            _ => true,
+        }
     }
 }
 
@@ -471,10 +517,25 @@ impl Context<'_> {
     /// dial, such as a bezel's insert, given the one it was designed in.
     /// It takes the chosen finish, but does not follow the dial's colour.
     pub fn engraving(&self, designed: Color) -> Color {
+        if let Some(exact) = self.exact_print(designed) {
+            return exact;
+        }
         self.lettering.metal().map_or(designed, |m| Color {
             a: designed.a,
             ..lerp(m.mid, m.light, 0.8)
         })
+    }
+
+    /// A custom lettering colour is printed as chosen, not adjusted to
+    /// the dial as the metal finishes are.
+    fn exact_print(&self, designed: Color) -> Option<Color> {
+        match self.lettering {
+            Finish::Custom([r, g, b]) => Some(Color {
+                a: designed.a,
+                ..Color::from_rgb8(r, g, b)
+            }),
+            _ => None,
+        }
     }
 
     /// The colour of lettering, given the one the face was designed in.
@@ -483,6 +544,9 @@ impl Context<'_> {
     /// would be to stay legible.
     pub fn print(&self, designed: Color) -> Color {
         let designed = self.dial_tint(designed).ink(designed);
+        if let Some(exact) = self.exact_print(designed) {
+            return exact;
+        }
         let Some(m) = self.lettering.metal() else {
             return designed;
         };
@@ -644,5 +708,28 @@ mod tests {
                 assert_eq!(metal.blackened(), black, "{case}");
             }
         }
+    }
+
+    #[test]
+    fn custom_colours_round_trip_for_every_part() {
+        assert_eq!(
+            Finish::from_id("#1A2b3C"),
+            Some(Finish::Custom([0x1A, 0x2B, 0x3C]))
+        );
+        assert_eq!(Finish::Custom([0x1A, 0x2B, 0x3C]).id(), "#1A2B3C");
+        assert_eq!(
+            DialColor::from_id("#004040"),
+            Some(DialColor::Custom([0, 0x40, 0x40]))
+        );
+        assert_eq!(DialColor::Custom([0, 0x40, 0x40]).id(), "#004040");
+        for bad in ["#12345", "#GGGGGG", "#1234567", "teal"] {
+            assert_eq!(Finish::from_id(bad), None);
+            assert_eq!(DialColor::from_id(bad), None);
+        }
+        assert_eq!(Finish::from_id("blued"), Some(Finish::Blued));
+        assert_eq!(DialColor::from_id("salmon"), Some(DialColor::Salmon));
+        // Dark ones are known as such, for the contrast warning.
+        assert!(Finish::Custom([10, 10, 40]).dark() && !Finish::Custom([240, 200, 40]).dark());
+        assert!(DialColor::Custom([0, 0x40, 0x40]).dark() && !DialColor::Custom([250; 3]).dark());
     }
 }
