@@ -702,7 +702,13 @@ fn hover_menu_opens_picker_and_modal_owns_the_clicks() {
     let _ = app.update(Message::SetHoverMenu(true));
     let _ = app.update(Message::DragOver(None));
     app.last_frame += HOVER_DELAY;
-    let open = click(&app, 271., 154.);
+    // The "+" ends the row of case dots. Where that is depends on the
+    // caption's width, and so on the system's fonts.
+    let open = (150..420)
+        .step_by(3)
+        .map(|x| click(&app, x as f32, 154.))
+        .find(|m| m.iter().any(|m| matches!(m, Message::OpenCasePicker(_))))
+        .unwrap_or_default();
     assert!(
         open.iter()
             .any(|m| matches!(m, Message::OpenCasePicker(CaseTarget::Watch(None)))),
