@@ -133,6 +133,10 @@ Preferences live in `settings.ron` in the platform configuration directory. If F
 
 The moon phase and power reserves are simulations. The reserves are wound by hand at 08:00, the Aviateur only once its eight days have run out. Date discs creep through the late evening and snap over at midnight; the Quantième’s outsize date jumps in an instant. Its tens window is empty before the 10th, and after a month shorter than 31 days it steps through the missing days in the first seconds after midnight. The simple day/night indicators use 06:00 to 18:00 local time. Astronomique uses the calculated daylight period. Changes to the system zone are checked about once a minute while running. Graphics support varies by driver and compositor. Try `ICED_BACKEND=tiny-skia` for software rendering. It uses a solid background.
 
+### CPU rendering
+
+The software renderer reuses painted dials and draws the moving parts in parallel. It automatically uses up to eight CPU threads, including the main thread, subject to available parallelism. The watches still beat eight times per second. To limit CPU use on a shared Linux desktop, for example, run `ICED_BACKEND=tiny-skia FUSEAU_CPU_THREADS=4 fuseau`. Set the limit to `1` to compare single-threaded rendering. This setting has no effect on GPU rendering.
+
 ## Running the tests and rendering the gallery
 
 ```sh
@@ -142,6 +146,8 @@ cargo test --locked --all-targets
 ```
 
 The tests render all eleven faces with the software renderer. On a machine with a GPU, run `cargo test --locked traced -- --ignored` to check ray-traced rendering, the case preview and narrow windows.
+
+For frame timings, run `cargo test --release --locked cpu_grid_frame_times -- --ignored --nocapture`. Use `gpu_grid_frame_times` to measure standard GPU rendering and ray-traced Cyclorama. Both tests report the median and 95th percentile over 40 frames of a ten-watch grid at 1× and 2× display scale. They exclude startup, window presentation and remote desktop latency.
 
 To regenerate screenshots, set `FUSEAU_UPDATE_SNAPSHOTS=1` only for the command you need. Inspect the images and rerun the tests with the variable unset.
 

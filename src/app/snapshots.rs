@@ -4,6 +4,8 @@ use iced_core::renderer::Headless;
 use iced_runtime::UserInterface;
 use std::path::Path;
 
+mod performance;
+
 fn scene() -> App {
     let cities = [
         ("Seattle", "America/Los_Angeles", FaceKind::Email),
@@ -53,13 +55,15 @@ fn renderer() -> iced::Renderer {
         Some("tiny-skia"),
     ))
     .unwrap();
-    {
-        let mut system = iced_graphics::text::font_system().write().unwrap();
-        for bytes in fonts::BUNDLED {
-            system.load_font(std::borrow::Cow::Borrowed(bytes));
-        }
-    }
+    load_fonts();
     renderer
+}
+
+fn load_fonts() {
+    let mut system = iced_graphics::text::font_system().write().unwrap();
+    for bytes in fonts::BUNDLED {
+        system.load_font(std::borrow::Cow::Borrowed(bytes));
+    }
 }
 
 fn render(app: &App, width: u32, height: u32) -> tiny_skia::Pixmap {
@@ -544,23 +548,23 @@ fn render_on_gpu(app: &App, width: u32, height: u32) -> Option<tiny_skia::Pixmap
     render_gpu_view(app, app.view(), width, height)
 }
 
+fn gpu_renderer() -> Option<iced::Renderer> {
+    let renderer = iced::futures::executor::block_on(iced::Renderer::new(
+        iced::Font::DEFAULT,
+        iced::Pixels(16.0),
+        Some("wgpu"),
+    ))?;
+    load_fonts();
+    Some(renderer)
+}
+
 fn render_gpu_view<'a>(
     app: &'a App,
     view: Element<'a, Message>,
     width: u32,
     height: u32,
 ) -> Option<tiny_skia::Pixmap> {
-    let mut renderer = iced::futures::executor::block_on(iced::Renderer::new(
-        iced::Font::DEFAULT,
-        iced::Pixels(16.0),
-        Some("wgpu"),
-    ))?;
-    {
-        let mut system = iced_graphics::text::font_system().write().unwrap();
-        for bytes in fonts::BUNDLED {
-            system.load_font(std::borrow::Cow::Borrowed(bytes));
-        }
-    }
+    let mut renderer = gpu_renderer()?;
     let mut ui = UserInterface::build(
         view,
         iced::Size::new(width as f32, height as f32),

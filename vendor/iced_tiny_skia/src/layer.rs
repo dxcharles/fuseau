@@ -115,7 +115,7 @@ impl Layer {
         transformation: Transformation,
     ) {
         self.text
-            .push(Item::Group(text, clip_bounds, transformation));
+            .push(Item::Group(text.into(), clip_bounds, transformation));
     }
 
     pub fn draw_text_cache(
@@ -190,7 +190,7 @@ impl Layer {
         transformation: Transformation,
     ) {
         self.primitives.push(Item::Group(
-            primitives,
+            primitives.into(),
             clip_bounds * transformation,
             transformation,
         ));
@@ -259,15 +259,14 @@ impl Layer {
             &current.primitives,
             |item| match item {
                 Item::Live(primitive) => vec![primitive.visible_bounds()],
-                Item::Group(primitives, group_bounds, transformation) => {
-                    primitives
-                        .as_slice()
-                        .iter()
-                        .map(Primitive::visible_bounds)
-                        .map(|bounds| bounds * *transformation)
-                        .filter_map(|bounds| bounds.intersection(group_bounds))
-                        .collect()
+                // Hundreds of overlapping hand, shadow and crystal paths
+                // belong to one canvas. Damage it once, including strokes.
+                Item::Group(primitives, bounds, _)
+                    if !primitives.is_empty() =>
+                {
+                    vec![*bounds]
                 }
+                Item::Group(..) => Vec::new(),
                 Item::Cached(_primitives, bounds, _transformation) => {
                     vec![*bounds]
                 }
@@ -389,7 +388,7 @@ impl graphics::Layer for Layer {
 #[derive(Debug, Clone)]
 pub enum Item<T> {
     Live(T),
-    Group(Vec<T>, Rectangle, Transformation),
+    Group(Arc<[T]>, Rectangle, Transformation),
     Cached(Arc<[T]>, Rectangle, Transformation),
 }
 
@@ -413,7 +412,7 @@ impl<T> Item<T> {
     pub fn as_slice(&self) -> &[T] {
         match self {
             Item::Live(item) => std::slice::from_ref(item),
-            Item::Group(group, _, _) => group.as_slice(),
+            Item::Group(group, _, _) => group,
             Item::Cached(cache, _, _) => cache,
         }
     }

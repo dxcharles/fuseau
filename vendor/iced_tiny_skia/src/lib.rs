@@ -7,6 +7,7 @@ mod layer;
 mod primitive;
 mod settings;
 mod text;
+mod tiles;
 
 #[cfg(feature = "image")]
 mod raster;
@@ -47,6 +48,7 @@ pub struct Renderer {
     default_text_size: Pixels,
     layers: layer::Stack,
     engine: Engine, // TODO: Shared engine
+    tiles: tiles::Tiles,
 }
 
 impl Renderer {
@@ -56,6 +58,7 @@ impl Renderer {
             default_text_size,
             layers: layer::Stack::new(),
             engine: Engine::new(),
+            tiles: tiles::Tiles::new(),
         }
     }
 
@@ -76,6 +79,7 @@ impl Renderer {
 
         self.layers.flush();
 
+        self.tiles.prepare(self.layers.as_slice(), viewport, damage);
         for &damage_bounds in damage {
             let damage_bounds = damage_bounds * scale_factor;
 
@@ -104,7 +108,14 @@ impl Renderer {
                 None,
             );
 
-            for layer in self.layers.iter() {
+            for (layer, tiles) in self.layers.iter().zip(&self.tiles.layers) {
+                if layer.primitives.is_empty()
+                    && layer.quads.is_empty()
+                    && layer.images.is_empty()
+                    && layer.text.is_empty()
+                {
+                    continue;
+                }
                 let Some(layer_bounds) =
                     damage_bounds.intersection(&(layer.bounds * scale_factor))
                 else {
@@ -131,7 +142,7 @@ impl Renderer {
                 if !layer.primitives.is_empty() {
                     let render_span = debug::render(debug::Primitive::Triangle);
 
-                    for group in &layer.primitives {
+                    for (group, tile) in layer.primitives.iter().zip(tiles) {
                         let Some(group_bounds) = (group.clip_bounds()
                             * scale_factor)
                             .intersection(&layer_bounds)
@@ -139,15 +150,20 @@ impl Renderer {
                             continue;
                         };
 
+                        if let Some(tile) = tile {
+                            tile.draw(pixels, clip_mask);
+                            continue;
+                        }
+
                         engine::adjust_clip_mask(clip_mask, group_bounds);
 
                         for primitive in group.as_slice() {
-                            self.engine.draw_primitive(
+                            Engine::draw_primitive(
                                 primitive,
                                 Transformation::scale(scale_factor)
                                     * group.transformation(),
                                 pixels,
-                                clip_mask,
+                                Some(clip_mask),
                                 group_bounds,
                             );
                         }
@@ -177,15 +193,24 @@ impl Renderer {
                 if !layer.text.is_empty() {
                     let render_span = debug::render(debug::Primitive::Image);
 
+                    let mut mask_bounds = layer_bounds;
                     for group in &layer.text {
+                        let transform = Transformation::scale(scale_factor)
+                            * group.transformation();
+                        if !matches!(group, layer::Item::Live(_))
+                            && !(group.clip_bounds() * transform)
+                                .intersects(&layer_bounds)
+                        {
+                            continue;
+                        }
                         for text in group.as_slice() {
                             self.engine.draw_text(
                                 text,
-                                Transformation::scale(scale_factor)
-                                    * group.transformation(),
+                                transform,
                                 pixels,
                                 clip_mask,
                                 layer_bounds,
+                                &mut mask_bounds,
                             );
                         }
                     }

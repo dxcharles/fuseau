@@ -1,6 +1,6 @@
 [package]
 name = "fuseau"
-version = "0.1.40"
+version = "0.1.41"
 edition = "2024"
 description = "A world clock with fine mechanical watch faces"
 license = "MIT OR Apache-2.0"
@@ -32,6 +32,8 @@ strip = true
 iced_core = "0.14"
 iced_graphics = "0.14"
 iced_runtime = "0.14"
+iced_tiny_skia = { version = "0.14", default-features = false }
+iced_wgpu = { version = "0.14", default-features = false }
 png = "0.17"
 # Also used by examples/make_icon.rs.
 tiny-skia = "0.11"
@@ -39,6 +41,6 @@ tiny-skia = "0.11"
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
 
-# The CPU renderer, with one fix: see vendor/iced_tiny_skia/README.md.
+# CPU rendering and clipping changes are documented in vendor/iced_tiny_skia/README.md.
 [patch.crates-io]
 iced_tiny_skia = { path = "vendor/iced_tiny_skia" }

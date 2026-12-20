@@ -366,6 +366,15 @@ impl shader::Primitive for Scene {
             pipeline.room = Some((room, room_texture(device, queue, room)));
             pipeline.watches.clear();
         }
+        // Hand motion and viewport changes do not change the case, dial
+        // or lighting uniforms. Keep the previous upload for this watch.
+        if pipeline
+            .watches
+            .get(&self.key)
+            .is_some_and(|w| w.scene == *self)
+        {
+            return;
+        }
         let mode = match room {
             Room::Studio => 0.0,
             Room::Cyclorama => 2.0,
@@ -393,7 +402,7 @@ impl shader::Primitive for Scene {
         let Some((_, room)) = &pipeline.room else {
             return;
         };
-        let (buffer, _) = pipeline.watches.entry(self.key).or_insert_with(|| {
+        let watch = pipeline.watches.entry(self.key).or_insert_with(|| {
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("fuseau traced uniforms"),
                 size: UNIFORM_BYTES,
@@ -418,13 +427,18 @@ impl shader::Primitive for Scene {
                     },
                 ],
             });
-            (buffer, group)
+            WatchBinding {
+                buffer,
+                group,
+                scene: *self,
+            }
         });
-        queue.write_buffer(buffer, 0, &bytes);
+        queue.write_buffer(&watch.buffer, 0, &bytes);
+        watch.scene = *self;
     }
 
     fn draw(&self, pipeline: &Pipeline, pass: &mut wgpu::RenderPass<'_>) -> bool {
-        let Some((_, group)) = pipeline.watches.get(&self.key) else {
+        let Some(watch) = pipeline.watches.get(&self.key) else {
             return true;
         };
         // iced has set the viewport to the watch's bounds: one triangle
@@ -434,7 +448,7 @@ impl shader::Primitive for Scene {
         } else {
             &pipeline.render
         });
-        pass.set_bind_group(0, group, &[]);
+        pass.set_bind_group(0, &watch.group, &[]);
         pass.draw(0..3, 0..1);
         true
     }
@@ -442,6 +456,12 @@ impl shader::Primitive for Scene {
 
 /// Six common vec4s followed by the radial profile.
 const UNIFORM_BYTES: u64 = 16 * (6 + MAX_BANDS as u64);
+
+struct WatchBinding {
+    scene: Scene,
+    buffer: wgpu::Buffer,
+    group: wgpu::BindGroup,
+}
 
 /// The shader, and each watch's uniforms.
 pub struct Pipeline {
@@ -454,7 +474,7 @@ pub struct Pipeline {
     sampler: wgpu::Sampler,
     /// The room on the GPU now.
     room: Option<(Room, wgpu::TextureView)>,
-    watches: HashMap<Option<u64>, (wgpu::Buffer, wgpu::BindGroup)>,
+    watches: HashMap<Option<u64>, WatchBinding>,
 }
 
 impl shader::Pipeline for Pipeline {

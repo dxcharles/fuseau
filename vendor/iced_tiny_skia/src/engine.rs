@@ -42,6 +42,43 @@ impl Engine {
             return;
         }
 
+        // A solid window background covers every damaged watch. Filling
+        // the clip directly avoids scanning the whole window for each one.
+        if let Background::Color(color) = background
+            && quad.border.width == 0.0
+            && quad.border.radius == crate::core::border::Radius::default()
+            && quad.shadow.color.a == 0.0
+            && clip_bounds.is_within(&physical_bounds)
+            && (clip_bounds.expand(1.).is_within(&physical_bounds)
+                || (physical_bounds.x.fract() == 0.0
+                    && physical_bounds.y.fract() == 0.0
+                    && physical_bounds.width.fract() == 0.0
+                    && physical_bounds.height.fract() == 0.0))
+        {
+            // Use the same path scan conversion as the damage mask. The
+            // fill_rect fast path rounds fractional edges differently.
+            pixels.fill_path(
+                &tiny_skia::PathBuilder::from_rect(
+                    tiny_skia::Rect::from_xywh(
+                        clip_bounds.x,
+                        clip_bounds.y,
+                        clip_bounds.width,
+                        clip_bounds.height,
+                    )
+                    .unwrap(),
+                ),
+                &tiny_skia::Paint {
+                    shader: tiny_skia::Shader::SolidColor(into_color(*color)),
+                    anti_alias: false,
+                    ..tiny_skia::Paint::default()
+                },
+                tiny_skia::FillRule::EvenOdd,
+                tiny_skia::Transform::identity(),
+                None,
+            );
+            return;
+        }
+
         let clip_mask = (!physical_bounds.is_within(&clip_bounds))
             .then_some(clip_mask as &_);
 
@@ -324,6 +361,7 @@ impl Engine {
         pixels: &mut tiny_skia::PixmapMut<'_>,
         clip_mask: &mut tiny_skia::Mask,
         clip_bounds: Rectangle,
+        mask_bounds: &mut Rectangle,
     ) {
         match text {
             Text::Paragraph {
@@ -348,13 +386,12 @@ impl Engine {
                     return;
                 }
 
-                let clip_mask = match physical_bounds.is_within(&clip_bounds) {
-                    true => None,
-                    false => {
-                        adjust_clip_mask(clip_mask, clip_bounds);
-                        Some(clip_mask as &_)
-                    }
-                };
+                let clip_mask = text_clip(
+                    clip_mask,
+                    mask_bounds,
+                    clip_bounds,
+                    physical_bounds,
+                );
 
                 self.text_pipeline.draw_paragraph(
                     paragraph,
@@ -386,13 +423,12 @@ impl Engine {
                     return;
                 }
 
-                let clip_mask = match physical_bounds.is_within(&clip_bounds) {
-                    true => None,
-                    false => {
-                        adjust_clip_mask(clip_mask, clip_bounds);
-                        Some(clip_mask as &_)
-                    }
-                };
+                let clip_mask = text_clip(
+                    clip_mask,
+                    mask_bounds,
+                    clip_bounds,
+                    physical_bounds,
+                );
 
                 self.text_pipeline.draw_editor(
                     editor,
@@ -421,13 +457,12 @@ impl Engine {
                     return;
                 }
 
-                let clip_mask = match physical_bounds.is_within(&clip_bounds) {
-                    true => None,
-                    false => {
-                        adjust_clip_mask(clip_mask, clip_bounds);
-                        Some(clip_mask as &_)
-                    }
-                };
+                let clip_mask = text_clip(
+                    clip_mask,
+                    mask_bounds,
+                    clip_bounds,
+                    physical_bounds,
+                );
 
                 self.text_pipeline.draw_cached(
                     content,
@@ -467,8 +502,12 @@ impl Engine {
                     return;
                 }
 
-                let clip_mask = (!physical_bounds.is_within(&clip_bounds))
-                    .then_some(clip_mask as &_);
+                let clip_mask = text_clip(
+                    clip_mask,
+                    mask_bounds,
+                    clip_bounds,
+                    physical_bounds,
+                );
 
                 self.text_pipeline.draw_raw(
                     &buffer,
@@ -483,11 +522,10 @@ impl Engine {
     }
 
     pub fn draw_primitive(
-        &mut self,
         primitive: &Primitive,
         transformation: Transformation,
         pixels: &mut tiny_skia::PixmapMut<'_>,
-        clip_mask: &mut tiny_skia::Mask,
+        clip_mask: Option<&tiny_skia::Mask>,
         clip_bounds: Rectangle,
     ) {
         match primitive {
@@ -506,12 +544,6 @@ impl Engine {
                 if !clip_bounds.intersects(&physical_bounds) {
                     return;
                 }
-
-                // Fuseau patch: always clip. Anti-aliasing reaches about a
-                // pixel past the path's bounds, so a path "within" the
-                // damage still drew a sliver outside it, onto pixels left
-                // from the last frame (such as a panel above the canvas).
-                let clip_mask = Some(clip_mask as &_);
 
                 pixels.fill_path(
                     path,
@@ -540,12 +572,6 @@ impl Engine {
                 if !clip_bounds.intersects(&physical_bounds) {
                     return;
                 }
-
-                // Fuseau patch: always clip. Anti-aliasing reaches about a
-                // pixel past the path's bounds, so a path "within" the
-                // damage still drew a sliver outside it, onto pixels left
-                // from the last frame (such as a panel above the canvas).
-                let clip_mask = Some(clip_mask as &_);
 
                 pixels.stroke_path(
                     path,
@@ -837,6 +863,24 @@ fn rounded_box_sdf(
     let y = (to_center.y.abs() - size.height() + radius).max(0.0);
 
     (x.powf(2.0) + y.powf(2.0)).sqrt() - radius
+}
+
+// Adjacent dial labels often all use the same mask. Rebuild it only if
+// a paragraph or editor has actually changed the clip.
+fn text_clip<'a>(
+    mask: &'a mut tiny_skia::Mask,
+    current: &mut Rectangle,
+    clip: Rectangle,
+    bounds: Rectangle,
+) -> Option<&'a tiny_skia::Mask> {
+    if bounds.is_within(&clip) {
+        return None;
+    }
+    if *current != clip {
+        adjust_clip_mask(mask, clip);
+        *current = clip;
+    }
+    Some(mask)
 }
 
 pub fn adjust_clip_mask(clip_mask: &mut tiny_skia::Mask, bounds: Rectangle) {
