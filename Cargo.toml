@@ -33,3 +33,7 @@ tiny-skia = "0.11"
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
+
+# The CPU renderer, with one fix: see vendor/iced_tiny_skia/README.md.
+[patch.crates-io]
+iced_tiny_skia = { path = "vendor/iced_tiny_skia" }

@@ -39,7 +39,10 @@ def notices(meta, dest):
         for dep in nodes[ident]["deps"]:
             if any(k["kind"] != "dev" for k in dep["dep_kinds"]):
                 pending.append(dep["pkg"])
-    packages = [p for p in meta["packages"] if p["id"] in seen and p["source"]]
+    # Registry crates, and the patched copies under vendor/ (not Fuseau itself).
+    vendor = ROOT / "vendor"
+    packages = [p for p in meta["packages"] if p["id"] in seen and (
+        p["source"] or Path(p["manifest_path"]).parent.parent == vendor)]
     folders = {p["name"]: Path(p["manifest_path"]).parent for p in packages}
     texts = {}
     entries = []
@@ -68,7 +71,7 @@ def notices(meta, dest):
             f"https://crates.io/crates/{name}/{version}",
             f"https://static.crates.io/crates/{name}/{name}-{version}.crate",
             "Notices: " + (", ".join(refs) or "see upstream source"),
-        ]))
+        ] + ([f"Patched for Fuseau: see vendor/{name}/README.md in the Fuseau source"] if not p["source"] else [])))
     entries.extend(f"--- Notice {number} ---\n{text}" for text, number in texts.items())
     (dest / "DEPENDENCIES.txt").write_text("\n\n".join(entries) + "\n", encoding="utf-8")
 
