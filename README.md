@@ -22,7 +22,9 @@ The subdial at six shows the **equation of time**, the difference between appare
 
 Open the editor to read local sunrise and sunset to the minute, daylight duration, moon illumination and the signed solar offset. A dash means an event does not occur that day. For midnight sun and polar night the whole ring takes the corresponding color.
 
-Fuseau computes the solar offset offline from the [US Naval Observatory solar coordinates](https://aa.usno.navy.mil/faq/sun_approx). Sunrise and sunset also use the selected city's coordinates, date, time zone and a [standard horizon](https://gml.noaa.gov/grad/solcalc/calcdetails.html). Local terrain and weather can shift observed times. If only a time zone is known, a diamond tracks the hour and the equation of time still works. Use **Change city** to select a named city and enable the daylight arc and event pointers.
+Fuseau computes the solar offset offline from the [US Naval Observatory solar coordinates](https://aa.usno.navy.mil/faq/sun_approx). Sunrise and sunset also use the selected city's coordinates, date, time zone and a [standard horizon](https://gml.noaa.gov/grad/solcalc/calcdetails.html). Local terrain and weather can shift observed times.
+
+**Without city coordinates, the daylight arc and sunrise and sunset pointers are hidden.** This happens when you select a time zone such as UTC on its own. An ivory diamond replaces the moving sun, and the equation of time still works. Use **Change city** to select a city with known coordinates and restore the daylight display.
 
 ## Inside the Grande Complication
 
