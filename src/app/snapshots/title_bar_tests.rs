@@ -84,6 +84,14 @@ fn changing_the_preference_keeps_the_live_frame_until_restart() {
     assert_eq!(app.title.lock().unwrap().insets, Some(WINDOWS));
 }
 
+/// The narrowest window that shows the second row. Its labels are measured
+/// in the system font, so the width differs between desktops.
+fn expanded_width(safe: Insets, opacity: bool) -> u32 {
+    (1000..4000)
+        .find(|&width| Layout::new(width as f32, safe, false, true, opacity).expanded)
+        .unwrap()
+}
+
 fn click(
     app: &App,
     r: &mut iced::Renderer,
@@ -167,8 +175,9 @@ fn opacity_starts_below_the_last_visible_menu_row() {
     app.settings.opacity = MIN_OPACITY;
     app.title.lock().unwrap().insets = Some(WINDOWS);
     let desktop = Color::from_rgb8(255, 0, 255);
+    let width = expanded_width(WINDOWS, true);
     let check = |app: &App, bottom: u32| {
-        let image = render_on(app, 1400, 360, desktop);
+        let image = render_on(app, width, 360, desktop);
         let sample = |y| image.pixel(5, y).unwrap();
         assert!(sample(0).red() < 50);
         for y in 1..bottom {
@@ -319,14 +328,15 @@ fn second_row_ends_under_the_gear() {
             .find(|&x| rows.clone().any(|y| image.pixel(x, y).unwrap() != ground))
             .unwrap()
     };
-    let wide = render(&app, 1860, 360);
+    let narrow = expanded_width(WINDOWS, true);
+    let wide = render(&app, narrow + 400, 360);
     let gear = ink(&wide, 30..56) as i32;
     let row = ink(&wide, 60..92) as i32;
     assert!((gear - row).abs() <= 2, "gear {gear}, row {row}");
     // With no room to spare the row keeps its margins instead of clipping.
-    let bar = Layout::new(1400., WINDOWS, false, true, true);
-    assert!(bar.expanded && bar.controls_right(true) >= 24.);
-    assert!(ink(&render(&app, 1400, 360), 60..92) < 1400 - 24);
+    let bar = Layout::new(narrow as f32, WINDOWS, false, true, true);
+    assert!(bar.controls_right(true) >= 24.);
+    assert!(ink(&render(&app, narrow, 360), 60..92) < narrow - 24);
 }
 
 #[test]
