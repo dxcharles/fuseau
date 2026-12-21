@@ -283,6 +283,9 @@ pub struct App {
     /// Days since new moon, shared by every watch.
     moon_age: f64,
     last_frame: Instant,
+    /// Height kept free at the top for window buttons drawn over the
+    /// content, as on macOS. Zero where the system draws its own title bar.
+    title_inset: f32,
     /// The earliest the next frame may be drawn, under the frame-rate cap.
     frame_due: Instant,
     zone_checked: Instant,
@@ -422,7 +425,11 @@ impl App {
                 (Settings::first_run(), true)
             }
         };
-        Self::from_settings(clock, now, local_tz, settings, read_only)
+        let mut app = Self::from_settings(clock, now, local_tz, settings, read_only);
+        if cfg!(target_os = "macos") {
+            app.title_inset = 28.0;
+        }
+        app
     }
 
     fn from_settings(
@@ -439,6 +446,7 @@ impl App {
             now,
             moon_age: complications::moon_age_days(now),
             last_frame: Instant::now(),
+            title_inset: 0.0,
             frame_due: Instant::now(),
             zone_checked: Instant::now(),
             home,
@@ -1388,7 +1396,23 @@ impl App {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
-        iced::widget::responsive(|bounds| self.layout(bounds)).into()
+        let content = iced::widget::responsive(|bounds| self.layout(bounds));
+        if self.title_inset == 0.0 {
+            return content.into();
+        }
+        // The title bar is the window's own background, at its opacity.
+        let background = Color {
+            a: self.opacity(),
+            ..self.palette().background
+        };
+        let title_bar = container(space())
+            .width(Fill)
+            .height(self.title_inset)
+            .style(move |_| container::Style {
+                background: Some(background.into()),
+                ..Default::default()
+            });
+        column![title_bar, content].into()
     }
 
     fn layout<'a>(&'a self, bounds: iced::Size) -> Element<'a, Message> {

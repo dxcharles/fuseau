@@ -51,7 +51,19 @@ fn platform_specific() -> iced::window::settings::PlatformSpecific {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+/// On macOS the window's own background runs up behind a clear title bar,
+/// leaving only the three window buttons: `App::view` keeps a strip free
+/// for them. The app's name is already in its menu row.
+#[cfg(target_os = "macos")]
+fn platform_specific() -> iced::window::settings::PlatformSpecific {
+    iced::window::settings::PlatformSpecific {
+        title_hidden: true,
+        titlebar_transparent: true,
+        fullsize_content_view: true,
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn platform_specific() -> iced::window::settings::PlatformSpecific {
     Default::default()
 }
