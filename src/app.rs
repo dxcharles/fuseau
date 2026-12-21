@@ -1591,11 +1591,15 @@ impl App {
         ))
         .id("watches")
         .height(Fill);
-        let body = container(watches)
+        let body = container(watches).width(Fill).height(Fill);
+        // The grid's background lies under the header too. The header's
+        // height is rarely a whole number of pixels, and two backgrounds
+        // meeting part-way through a row leave it not quite covered: a
+        // seam, in which the CPU renderer kept whatever scrolled past.
+        let main = container(column![header, body])
             .width(Fill)
             .height(Fill)
             .style(move |_| container::background(grid_background));
-        let main = column![header, body].width(Fill).height(Fill);
         let main: Element<'a, Message> = if caption_height > 0. {
             column![
                 container(space())
