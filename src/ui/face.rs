@@ -18,7 +18,7 @@ use std::time::Instant;
 
 use super::common::{
     BLACK_STEEL, BLACK_STEEL_MATTE, BLACK_STEEL_POLISHED, BLUED_LIGHT, BLUED_STEEL, DateDisc,
-    PLATINUM, ROSE_GOLD, Tint, YELLOW_GOLD, draw_cap, draw_metal_cap, lerp, luminance,
+    DatePrint, PLATINUM, ROSE_GOLD, Tint, YELLOW_GOLD, draw_cap, draw_metal_cap, lerp, luminance,
 };
 use super::{
     astronomique, aviateur, bauhaus, email, grand, guilloche, nuit, octogone, opaline, plongeur,
@@ -79,6 +79,17 @@ impl FaceKind {
     /// The face has a date window the user can show or hide.
     pub fn optional_date(self) -> bool {
         self == FaceKind::Guilloche
+    }
+
+    /// The face shows the date on one disc, which can be printed as a
+    /// roulette. `date` says whether an optional window is shown. The
+    /// Quantième's two discs each carry a figure of every kind of day.
+    pub fn roulette_date(self, date: bool) -> bool {
+        match self {
+            FaceKind::Email | FaceKind::Octogone | FaceKind::Plongeur | FaceKind::Aviateur => true,
+            FaceKind::Guilloche => date,
+            _ => false,
+        }
     }
 
     /// The case and the dial's ground, for the ray-traced renderer.
@@ -475,6 +486,8 @@ pub struct Context<'a> {
     pub lighting: super::traced::Lighting,
     /// Show the date window on faces where it is optional.
     pub date: bool,
+    /// Print the date as a roulette disc, on faces with a single one.
+    pub roulette: bool,
     pub now: jiff::Timestamp,
     pub reading: &'a Reading,
     pub angles: HandAngles,
@@ -555,6 +568,26 @@ impl Context<'_> {
     /// Recolours the dial, given the main tone the face was designed in.
     pub fn dial_tint(&self, designed: Color) -> Tint {
         Tint::new(self.dial.color(), self.dial.sunray(), designed)
+    }
+
+    /// The date disc of a dress watch, seen through a window in a dial of
+    /// tone `dial` framed in or beside `metal`. It stays light whatever
+    /// the dial, as the classic ones do, unless it is a roulette.
+    pub fn light_date(&self, dial: Color, metal: Metal) -> DatePrint {
+        if self.roulette {
+            return DatePrint::ROULETTE;
+        }
+        let exact = matches!(self.lettering, Finish::Custom(_));
+        DatePrint::light(dial, metal, self.lettering.metal(), exact)
+    }
+
+    /// The date disc of a sports watch, made to match a dial of tone
+    /// `dial` printed in `print`, unless it is a roulette.
+    pub fn matched_date(&self, dial: Color, print: Color) -> DatePrint {
+        if self.roulette {
+            return DatePrint::ROULETTE;
+        }
+        DatePrint::matched(dial, print)
     }
 
     /// The colour of lettering engraved on a dark part that is not the
@@ -862,6 +895,7 @@ mod tests {
                 traced: false,
                 lighting: Default::default(),
                 date: false,
+                roulette: false,
                 now: jiff::Timestamp::UNIX_EPOCH,
                 reading: r,
                 angles: crate::movement::hand_angles(r.hour, r.minute, r.seconds, &esc),
@@ -887,6 +921,29 @@ mod tests {
         assert!(pose(FaceKind::Grande, &reading(12, 30.05)).is_some());
         assert!(FaceKind::Grande.animating(&reading(12, 30.05)));
         assert!(!FaceKind::Email.animating(&reading(12, 30.05)));
+    }
+
+    /// Only a date on one disc can alternate its colours: the Quantième's
+    /// tens and units turn apart, and the Grande's date is a hand.
+    #[test]
+    fn a_roulette_needs_a_single_date_disc() {
+        let offered: Vec<_> = FaceKind::ALL
+            .into_iter()
+            .filter(|face| face.roulette_date(true))
+            .collect();
+        assert_eq!(
+            offered,
+            [
+                FaceKind::Email,
+                FaceKind::Guilloche,
+                FaceKind::Octogone,
+                FaceKind::Plongeur,
+                FaceKind::Aviateur
+            ]
+        );
+        // Guilloché's window is optional.
+        assert!(!FaceKind::Guilloche.roulette_date(false));
+        assert!(FaceKind::Octogone.roulette_date(false));
     }
 
     #[test]

@@ -136,10 +136,19 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     );
     date_window(
         frame,
-        g.polar(r * 0.72, TAU / 4.0),
+        g.polar(r * DATE_AT, TAU / 4.0),
         Size::new(r * 0.20, r * 0.15),
         WHITE_GOLD.mid,
+        date_print(ctx).ground,
     );
+}
+
+/// The window's distance from the centre, in radii of the dial opening.
+const DATE_AT: f32 = 0.72;
+
+/// A disc in the dial's blue, printed as the dial is.
+fn date_print(ctx: &Context) -> DatePrint {
+    ctx.matched_date(ground(ctx).tone(DATE_AT), ctx.print(PRINT))
 }
 
 /// The date disc behind the window at 3.
@@ -148,14 +157,11 @@ pub fn date_discs(size: Size, ctx: &Context) -> Vec<DateDisc> {
     let r = g.dial * OPENING;
     let rd = ctx.reading;
     vec![DateDisc {
-        center: g.polar(r * 0.72, TAU / 4.0),
+        center: g.polar(r * DATE_AT, TAU / 4.0),
         size: Size::new(r * 0.20, r * 0.15),
         travel: Travel::Slide(Vector::new(0.0, -r * 0.172)),
-        ground: DATE_DISC_WHITE,
-        figures: Figures::Serif {
-            size: r * 0.125,
-            color: INK,
-        },
+        print: date_print(ctx),
+        figures: Figures::Serif { size: r * 0.125 },
         texts: DateDisc::days(rd.date),
         offset: date_disc_offset(rd.hour, rd.minute, rd.seconds) as f32,
         shade: 0.22,

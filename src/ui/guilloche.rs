@@ -68,11 +68,18 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
             g.at(DATE_X, 0.0),
             Size::new(r * DATE_SIZE.0, r * DATE_SIZE.1),
             case,
+            date_print(ctx).ground,
         );
     }
     if !ctx.traced {
         inner_shadow(frame, g.c, r, r * 0.008, 0.10);
     }
+}
+
+/// A silvered disc on the silver dial, and a light one on any other.
+fn date_print(ctx: &Context) -> DatePrint {
+    let ground = ground(ctx);
+    ctx.light_date(ground.tone(DATE_X), ground.case)
 }
 
 /// The date disc behind the optional window at 3.
@@ -87,11 +94,8 @@ pub fn date_discs(size: Size, ctx: &Context) -> Vec<DateDisc> {
         center: g.at(DATE_X, 0.0),
         size: Size::new(r * DATE_SIZE.0, r * DATE_SIZE.1),
         travel: Travel::Slide(Vector::new(0.0, -r * 0.155)),
-        ground: DATE_DISC_WHITE,
-        figures: Figures::Serif {
-            size: r * 0.115,
-            color: INK,
-        },
+        print: date_print(ctx),
+        figures: Figures::Serif { size: r * 0.115 },
         texts: DateDisc::days(rd.date),
         offset: date_disc_offset(rd.hour, rd.minute, rd.seconds) as f32,
         shade: 0.30,

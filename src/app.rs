@@ -127,6 +127,8 @@ struct Watch {
     dial_color: DialColor,
     /// Show the date window where the face makes it optional.
     date: bool,
+    /// Print the date as a roulette disc, where the face has a single one.
+    roulette: bool,
     /// How matte the case is, 0..=1.
     matte: f32,
     /// How far light scatters beneath the dial, 0..=1.
@@ -174,6 +176,7 @@ impl Watch {
             lettering: Finish::Original,
             dial_color: DialColor::Original,
             date: false,
+            roulette: false,
             matte: 0.0,
             subsurface: 0.0,
             southern: city.is_some_and(|city| city.lat < 0.0),
@@ -373,6 +376,8 @@ pub enum Message {
     SetWatchDial(Option<u64>, DialColor),
     /// Show or hide one watch's optional date window (None: the home watch).
     SetWatchDate(Option<u64>, bool),
+    /// Print one watch's date as a roulette disc, or as the face has it.
+    SetWatchRoulette(Option<u64>, bool),
     /// Set one watch's face (None: the home watch).
     SetWatchFace(Option<u64>, FaceKind),
     SetSize(WatchSize),
@@ -525,6 +530,7 @@ impl App {
             lettering: lettering(settings.home_lettering.as_deref()),
             dial_color: dial_color(settings.home_dial.as_deref()),
             date: settings.home_date,
+            roulette: settings.home_roulette,
             matte: level(settings.home_matte.unwrap_or(settings.matte)),
             subsurface: level(settings.home_subsurface.unwrap_or(settings.subsurface)),
             ..Watch::new(None, title, tz, face, settings.home.as_ref(), now, local_tz)
@@ -596,6 +602,7 @@ impl App {
                     lettering: lettering(w.lettering.as_deref()),
                     dial_color: dial_color(w.dial.as_deref()),
                     date: w.date,
+                    roulette: w.roulette,
                     matte: level(w.matte.unwrap_or(self.settings.matte)),
                     subsurface: level(w.subsurface.unwrap_or(self.settings.subsurface)),
                     ..Watch::new(
@@ -1229,6 +1236,18 @@ impl App {
                 self.persist();
                 self.rebuild();
             }
+            Message::SetWatchRoulette(id, roulette) => {
+                match id {
+                    None => self.settings.home_roulette = roulette,
+                    Some(id) => {
+                        if let Some(w) = self.settings.watches.iter_mut().find(|w| w.id == id) {
+                            w.roulette = roulette;
+                        }
+                    }
+                }
+                self.persist();
+                self.rebuild();
+            }
             Message::SetWatchFace(id, face) => {
                 let face = Some(face.id().to_string());
                 match id {
@@ -1468,6 +1487,7 @@ impl App {
                     lettering: None,
                     dial: None,
                     date: false,
+                    roulette: false,
                     matte: None,
                     subsurface: None,
                 });
@@ -1909,6 +1929,8 @@ impl App {
                 softness: level(self.settings.lighting_softness),
             },
             date: w.date,
+            // Kept with the watch, and used where its face has such a disc.
+            roulette: w.roulette && w.face.roulette_date(w.date),
             now: self.now,
             reading: r,
             angles: hand_angles(r.hour, r.minute, r.seconds, esc),

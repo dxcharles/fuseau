@@ -5,6 +5,7 @@ use iced_runtime::UserInterface;
 use std::path::Path;
 
 mod performance;
+mod smoothing;
 mod title_bar_tests;
 
 pub(super) fn scene() -> App {
@@ -36,6 +37,7 @@ pub(super) fn scene() -> App {
             lettering: None,
             dial: None,
             date: false,
+            roulette: false,
             matte: None,
             subsurface: None,
         })
@@ -1459,4 +1461,104 @@ fn hands_lettering_and_dial_take_custom_colours() {
         app.case_picker.as_ref().unwrap().preview(),
         [0x0B, 0x4A, 0x45]
     );
+}
+
+/// Every message a click somewhere on the open editor's panel produces,
+/// from the bottom up: the face list at its top would open over the rest.
+fn editor_clicks(app: &App) -> Vec<Message> {
+    let mut renderer = renderer();
+    let mut ui = UserInterface::build(
+        app.view(),
+        iced::Size::new(1400.0, 900.0),
+        Default::default(),
+        &mut renderer,
+    );
+    let mut found = Vec::new();
+    for y in (20..150).rev() {
+        for x in 86..140 {
+            let at = iced::Point::new(x as f32 * 10., y as f32 * 6.);
+            let _ = ui.update(
+                &[
+                    Event::Mouse(mouse::Event::CursorMoved { position: at }),
+                    Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+                    Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+                ],
+                mouse::Cursor::Available(at),
+                &mut renderer,
+                &mut iced_core::clipboard::Null,
+                &mut found,
+            );
+        }
+    }
+    found
+}
+
+/// One watch alone, as the software renderer draws it.
+fn face_pixels(app: &App, w: &Watch) -> Vec<u8> {
+    const SIDE: u32 = 440;
+    let mut renderer = renderer();
+    let mut ui = UserInterface::build(
+        app.face_view(w, SIDE as f32, false, None),
+        iced::Size::new(SIDE as f32, SIDE as f32),
+        Default::default(),
+        &mut renderer,
+    );
+    ui.draw(
+        &mut renderer,
+        &app.theme(),
+        &Default::default(),
+        mouse::Cursor::Unavailable,
+    );
+    renderer.screenshot(iced::Size::new(SIDE, SIDE), 1.0, app.palette().background)
+}
+
+/// The editor offers a roulette date where the face shows the date on one
+/// disc. The disc then turns white, with red figures on even days alone.
+#[test]
+fn roulette_date_is_offered_and_printed_on_a_single_disc() {
+    let count = |pixels: &[u8], wanted: fn(&[u8]) -> bool| {
+        pixels.chunks(4).filter(|p| wanted(p)).count() as i64
+    };
+    let red: fn(&[u8]) -> bool = |p| p[0] > 150 && p[1] < 110 && p[2] < 110;
+    let white: fn(&[u8]) -> bool = |p| p[0] > 244 && p[1] > 244 && p[2] > 240;
+    let offered = |app: &App| {
+        editor_clicks(app)
+            .into_iter()
+            .find(|m| matches!(m, Message::SetWatchRoulette(..)))
+    };
+    let mut app = scene();
+    let at = app
+        .watches
+        .iter()
+        .position(|w| w.face == FaceKind::Octogone)
+        .unwrap();
+    let id = app.watches[at].id;
+    assert_eq!(app.watches[at].reading.date.day(), 18);
+    let _ = app.update(Message::Edit(at + 1));
+    // As designed the disc is the dial's blue, with nothing red or white.
+    let matched = face_pixels(&app, &app.watches[at]);
+    let switch = offered(&app).expect("a roulette switch in the editor");
+    assert!(matches!(switch, Message::SetWatchRoulette(found, true) if found == id));
+    let _ = app.update(switch);
+    assert!(app.settings.watches[at].roulette && app.context(&app.watches[at]).roulette);
+    assert!(matches!(
+        offered(&app),
+        Some(Message::SetWatchRoulette(_, false))
+    ));
+    let even = face_pixels(&app, &app.watches[at]);
+    assert!(count(&even, white) > count(&matched, white) + 300);
+    assert!(count(&even, red) > count(&matched, red) + 20);
+    app.watches[at].reading.date = jiff::civil::date(2026, 5, 19);
+    let odd = face_pixels(&app, &app.watches[at]);
+    assert_eq!(count(&odd, red), count(&matched, red));
+    assert!(count(&odd, white) > count(&matched, white) + 300);
+    // The choice stays with the watch, unused on the Quantième's two discs.
+    let _ = app.update(Message::SetWatchFace(id, FaceKind::Quantieme));
+    assert!(app.settings.watches[at].roulette && !app.context(&app.watches[at]).roulette);
+    assert!(offered(&app).is_none());
+    // Guilloché offers it with its date window, and not without.
+    let _ = app.update(Message::SetWatchFace(id, FaceKind::Guilloche));
+    assert!(offered(&app).is_none());
+    let _ = app.update(Message::SetWatchDate(id, true));
+    assert!(offered(&app).is_some());
 }

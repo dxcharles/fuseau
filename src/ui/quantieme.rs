@@ -65,7 +65,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     }
 
     draw_time_dial(frame, &g, ctx.furniture_metal(ROSE_GOLD), ctx.print(PRINT));
-    draw_outsize_date(frame, &g, case);
+    draw_outsize_date(frame, &g, case, date_print(ctx).ground);
     draw_reserve_scale(frame, &g, ctx.print(PRINT));
     day_night_aperture(
         frame,
@@ -138,7 +138,7 @@ fn draw_time_dial(frame: &mut Frame, g: &Geom, indices: Metal, print: Color) {
 }
 
 /// Two windows side by side in an applied gold frame.
-fn draw_outsize_date(frame: &mut Frame, g: &Geom, case: Metal) {
+fn draw_outsize_date(frame: &mut Frame, g: &Geom, case: Metal, disc: Color) {
     let r = g.dial;
     let cell = Size::new(r * 0.165, r * 0.215);
     let gap = r * 0.030;
@@ -166,8 +166,20 @@ fn draw_outsize_date(frame: &mut Frame, g: &Geom, case: Metal) {
 
     let dx = (cell.width + gap) / 2.0;
     for x in [-dx, dx] {
-        date_window(frame, Point::new(center.x + x, center.y), cell, case.dark);
+        date_window(
+            frame,
+            Point::new(center.x + x, center.y),
+            cell,
+            case.dark,
+            disc,
+        );
     }
+}
+
+/// Light discs in the gold frame, whatever the dial.
+fn date_print(ctx: &Context) -> DatePrint {
+    let ground = ground(ctx);
+    ctx.light_date(ground.tone(-DATE_Y), ground.case)
 }
 
 /// The two discs of the outsize date, each turning on an arbor below its
@@ -183,6 +195,7 @@ pub fn date_discs(size: Size, ctx: &Context) -> Vec<DateDisc> {
     let dx = (cell.width + r * 0.030) / 2.0;
     let center = g.at(0.0, DATE_Y);
     let step = outsize_date_step(rd.date, rd.hour, rd.minute, rd.seconds);
+    let print = date_print(ctx);
     // `figures` on the disc, printed at `radius` from its arbor, with
     // `zero` standing for its nought.
     let disc = |x: f32, digit: fn(u8) -> u8, figures: u8, radius: f32, zero: &str| {
@@ -196,11 +209,8 @@ pub fn date_discs(size: Size, ctx: &Context) -> Vec<DateDisc> {
                 pivot: Point::new(center.x, center.y + radius),
                 step: -TAU / figures as f32,
             },
-            ground: DATE_DISC_WHITE,
-            figures: Figures::Serif {
-                size: r * 0.20,
-                color: INK,
-            },
+            print,
+            figures: Figures::Serif { size: r * 0.20 },
             // A disc whose figure does not change stays put.
             offset: if from == to { 0.0 } else { step.offset as f32 },
             texts: [from, to, (to + 1) % figures].map(|d| match d {

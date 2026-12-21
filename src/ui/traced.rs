@@ -31,6 +31,15 @@ pub struct Ground {
     pub shape: Shape,
 }
 
+impl Ground {
+    /// The dial's tone `rho` of the way from its centre to its edge, as
+    /// both renderers shade it.
+    pub fn tone(&self, rho: f32) -> Color {
+        let rho = rho.clamp(0.0, 1.0);
+        lerp(self.edge, self.centre, ((1.0 - rho) * 1.6).min(1.0))
+    }
+}
+
 /// The form of the case above the dial.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Shape {

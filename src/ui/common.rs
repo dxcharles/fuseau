@@ -1315,8 +1315,15 @@ pub fn day_night_aperture(frame: &mut Frame, c: Point, rad: f32, is_day: bool, r
     );
 }
 
-/// A framed window onto a white date disc. The figures are a `DateDisc`.
-pub fn date_window(frame: &mut Frame, center: Point, size: Size, frame_color: Color) {
+/// A framed window onto a date disc of colour `ground`. The figures are a
+/// `DateDisc`.
+pub fn date_window(
+    frame: &mut Frame,
+    center: Point,
+    size: Size,
+    frame_color: Color,
+    ground: Color,
+) {
     let tl = Point::new(center.x - size.width / 2.0, center.y - size.height / 2.0);
     let pad = size.height * 0.09;
     frame.fill_rectangle(
@@ -1324,23 +1331,90 @@ pub fn date_window(frame: &mut Frame, center: Point, size: Size, frame_color: Co
         Size::new(size.width + 2.0 * pad, size.height + 2.0 * pad),
         frame_color,
     );
-    frame.fill_rectangle(tl, size, DATE_DISC_WHITE);
+    frame.fill_rectangle(tl, size, ground);
 }
 
 /// The white of a printed date disc.
 pub const DATE_DISC_WHITE: Color = rgb(0xFE, 0xFE, 0xFC);
+/// A light disc beside gold: ivory.
+const DATE_DISC_IVORY: Color = rgb(0xFA, 0xF1, 0xDF);
+/// A light disc beside steel, platinum or white gold: silvered.
+const DATE_DISC_SILVERED: Color = rgb(0xF1, 0xF3, 0xF2);
+/// The even days of a roulette disc.
+const ROULETTE_RED: Color = rgb(0xC0, 0x28, 0x2A);
+
+/// How a date disc is printed: the colour it is made in and the colour of
+/// its figures.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DatePrint {
+    pub ground: Color,
+    pub ink: Color,
+    /// The figures of even days, where they differ.
+    pub even: Option<Color>,
+}
+
+impl DatePrint {
+    /// A roulette disc: white, the odd days in black and the even days in
+    /// red, as on date watches of the 1950s.
+    pub const ROULETTE: DatePrint = DatePrint {
+        ground: DATE_DISC_WHITE,
+        ink: INK,
+        even: Some(ROULETTE_RED),
+    };
+
+    /// A light disc, as a dress watch has even on a dark dial, in a tone
+    /// taken from the watch. On a light `dial` it is a paler shade of it.
+    /// On a dark one it is ivory beside a warm `metal` and silvered beside
+    /// a cool one. `lettering` is the chosen finish, if any: the figures
+    /// take a shade of it deep enough to read, or stay black.
+    pub fn light(dial: Color, metal: Metal, lettering: Option<Metal>, exact: bool) -> Self {
+        let ground = if luminance(dial) >= Tint::DARK {
+            lerp(DATE_DISC_WHITE, dial, 0.45)
+        } else if metal.mid.r > metal.mid.b + 0.08 {
+            DATE_DISC_IVORY
+        } else {
+            DATE_DISC_SILVERED
+        };
+        let ink = match lettering {
+            None => INK,
+            // A colour picked to show on a dark dial is lost on the disc.
+            Some(m) if exact && luminance(ground) - luminance(m.mid) < 0.3 => INK,
+            Some(m) if exact => m.mid,
+            Some(m) => lerp(lerp(m.mid, m.dark, 0.9), INK, 0.3),
+        };
+        Self {
+            ground,
+            ink,
+            even: None,
+        }
+    }
+
+    /// A disc made in the colour of the dial around it, which it lies a
+    /// little below, and printed as the dial is: in `print`.
+    pub fn matched(dial: Color, print: Color) -> Self {
+        Self {
+            ground: lerp(dial, Color::BLACK, 0.06),
+            ink: print,
+            even: None,
+        }
+    }
+
+    /// The colour of one figure, or of a word, on the disc.
+    pub fn figure(&self, text: &str) -> Color {
+        match self.even {
+            Some(even) if text.parse::<u32>().is_ok_and(|day| day % 2 == 0) => even,
+            _ => self.ink,
+        }
+    }
+}
 
 /// The figures printed on a date disc.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Figures {
     /// Set in the dial's roman face.
-    Serif { size: f32, color: Color },
+    Serif { size: f32 },
     /// Stroked sans figures `height` tall.
-    Sans {
-        height: f32,
-        weight: f32,
-        color: Color,
-    },
+    Sans { height: f32, weight: f32 },
 }
 
 /// The path of a date disc's figures past its aperture.
@@ -1364,7 +1438,7 @@ pub struct DateDisc {
     pub size: Size,
     /// How the figures move for one date step.
     pub travel: Travel,
-    pub ground: Color,
+    pub print: DatePrint,
     pub figures: Figures,
     /// The figures before, in and after the aperture.
     pub texts: [String; 3],
@@ -1402,7 +1476,7 @@ impl DateDisc {
             height,
         } = self.aperture();
         let tl = Point::new(x, y);
-        frame.fill_rectangle(tl, self.size, self.ground);
+        frame.fill_rectangle(tl, self.size, self.print.ground);
         for (text, delta) in self.texts.iter().zip([-1.0_f32, 0.0, 1.0]) {
             let steps = self.offset - delta;
             // At rest the neighbours are out of sight behind the dial.
@@ -1419,10 +1493,11 @@ impl DateDisc {
                     (pivot + swung, turn)
                 }
             };
+            let color = self.print.figure(text);
             frame.with_save(|f| {
                 f.translate(Vector::new(at.x, at.y));
                 match self.figures {
-                    Figures::Serif { size, color } => {
+                    Figures::Serif { size } => {
                         // Even at rest, a turn too slight to see makes the
                         // canvas draw the text as shapes, which layer and
                         // clip as shapes do: plain text would sit above
@@ -1437,11 +1512,7 @@ impl DateDisc {
                             color,
                         );
                     }
-                    Figures::Sans {
-                        height,
-                        weight,
-                        color,
-                    } => {
+                    Figures::Sans { height, weight } => {
                         f.rotate(turn);
                         draw_number(f, text, Point::ORIGIN, height, weight, color);
                     }
@@ -1463,9 +1534,15 @@ impl DateDisc {
 }
 
 /// A date window in an applied frame of `metal`, its four polished bevels
-/// sloping down to the aperture and lit from the top left. The figures
-/// are a `DateDisc`.
-pub fn bevelled_date_window(frame: &mut Frame, center: Point, size: Size, metal: Metal) {
+/// sloping down to the aperture and lit from the top left, onto a disc of
+/// colour `ground`. The figures are a `DateDisc`.
+pub fn bevelled_date_window(
+    frame: &mut Frame,
+    center: Point,
+    size: Size,
+    metal: Metal,
+    ground: Color,
+) {
     let (hw, hh) = (size.width / 2.0, size.height / 2.0);
     let bevel = size.height * 0.20;
     let lip = bevel * 0.22;
@@ -1540,7 +1617,7 @@ pub fn bevelled_date_window(frame: &mut Frame, center: Point, size: Size, metal:
     );
 
     let tl = corner(-1.0, -1.0, 0.0);
-    frame.fill_rectangle(tl, size, DATE_DISC_WHITE);
+    frame.fill_rectangle(tl, size, ground);
     frame.stroke(
         &rect(0.0),
         Stroke::default()
@@ -1716,5 +1793,81 @@ pub fn hatch(
         let half = (radius * radius - d * d).sqrt();
         let mid = center + across * d;
         frame.stroke(&Path::line(mid - along * half, mid + along * half), stroke);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SALMON: Color = rgb(0xE4, 0xB6, 0x9E);
+    const BLACK_DIAL: Color = rgb(0x1A, 0x1B, 0x1E);
+
+    /// A dress watch keeps a light disc on any dial, in a tone of its own.
+    #[test]
+    fn a_light_date_disc_takes_its_tone_from_the_watch() {
+        let on_salmon = DatePrint::light(SALMON, ROSE_GOLD, None, false);
+        assert!(luminance(on_salmon.ground) > luminance(SALMON));
+        assert!(on_salmon.ground.r > on_salmon.ground.b, "still warm");
+        assert_eq!((on_salmon.ink, on_salmon.even), (INK, None));
+        // On a dark dial: ivory beside gold, silvered beside steel.
+        let gold = DatePrint::light(BLACK_DIAL, ROSE_GOLD, None, false).ground;
+        let steel = DatePrint::light(BLACK_DIAL, STEEL, None, false).ground;
+        assert!(luminance(gold) > 0.9 && luminance(steel) > 0.9);
+        assert!(gold.r - gold.b > 0.05 && (steel.r - steel.b).abs() < 0.02);
+    }
+
+    /// Whatever the lettering, the figures read on the light disc.
+    #[test]
+    fn figures_stay_legible_on_a_light_date_disc() {
+        let contrast = |print: DatePrint| luminance(print.ground) - luminance(print.ink);
+        for metal in [YELLOW_GOLD, ROSE_GOLD, BLACK_STEEL] {
+            let print = DatePrint::light(BLACK_DIAL, ROSE_GOLD, Some(metal), false);
+            assert!(contrast(print) > 0.55, "{metal:?}");
+        }
+        // Gilt figures keep a little of their gold.
+        let gilt = DatePrint::light(BLACK_DIAL, ROSE_GOLD, Some(YELLOW_GOLD), false).ink;
+        assert!(gilt.r > gilt.b + 0.1);
+        // A custom colour is printed as chosen, unless it would be lost.
+        let navy = Metal::tinted([0x10, 0x20, 0x60]);
+        let cream = Metal::tinted([0xF0, 0xE0, 0xA0]);
+        assert_eq!(
+            DatePrint::light(SALMON, ROSE_GOLD, Some(navy), true).ink,
+            navy.mid
+        );
+        assert_eq!(
+            DatePrint::light(BLACK_DIAL, ROSE_GOLD, Some(cream), true).ink,
+            INK
+        );
+    }
+
+    /// A sports watch has a disc of its dial's colour, printed like it.
+    #[test]
+    fn a_matched_date_disc_follows_the_dial() {
+        let blue = rgb(0x1A, 0x34, 0x64);
+        let print = DatePrint::matched(blue, Color::WHITE);
+        assert!(luminance(print.ground) < luminance(blue));
+        assert!(luminance(print.ground) > luminance(blue) * 0.9);
+        assert_eq!((print.ink, print.even), (Color::WHITE, None));
+    }
+
+    #[test]
+    fn a_roulette_disc_prints_even_days_in_red() {
+        let disc = DatePrint::ROULETTE;
+        assert_eq!(disc.ground, DATE_DISC_WHITE);
+        for day in 1..=31u32 {
+            let color = disc.figure(&day.to_string());
+            if day % 2 == 0 {
+                assert!(color.r > 0.7 && color.g < 0.2, "{day}");
+            } else {
+                assert_eq!(color, INK, "{day}");
+            }
+        }
+        // Other discs print every day alike, and words are never days.
+        assert_eq!(
+            DatePrint::matched(BLACK_DIAL, Color::WHITE).figure("18"),
+            Color::WHITE
+        );
+        assert_eq!(disc.figure("MAI"), INK);
     }
 }

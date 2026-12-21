@@ -122,12 +122,24 @@ impl App {
             pickers
         };
         // Offered only on faces where the date window is optional.
-        if w.face.optional_date() {
+        let pickers = if w.face.optional_date() {
             pickers.push(switch(
                 p,
                 "Date window",
                 w.date,
                 Message::SetWatchDate(id, !w.date),
+            ))
+        } else {
+            pickers
+        };
+        // An accent for a date shown on one disc. Kept to the editor: the
+        // menu over a watch has room for its finishes only.
+        if !compact && w.face.roulette_date(w.date) {
+            pickers.push(switch(
+                p,
+                "Roulette date",
+                w.roulette,
+                Message::SetWatchRoulette(id, !w.roulette),
             ))
         } else {
             pickers

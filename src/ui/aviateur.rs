@@ -125,7 +125,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
         ctx.reading.is_day(),
         case.mid,
     );
-    draw_date_aperture(frame, &g);
+    draw_date_aperture(frame, &g, date_print(ctx, &g).ground);
 }
 
 fn draw_reserve_scale(frame: &mut Frame, g: &Geom, print: Color) {
@@ -183,8 +183,8 @@ const DATE_SIZE: (f32, f32) = (0.156, 0.112);
 const DATE_DISC: Color = rgb(0x12, 0x13, 0x15);
 
 /// The date at 6: an aperture cut through the dial with chamfered edges,
-/// over a matte black date disc a shade off the dial's.
-fn draw_date_aperture(frame: &mut Frame, g: &Geom) {
+/// over a matte date disc a shade off the dial's.
+fn draw_date_aperture(frame: &mut Frame, g: &Geom, disc: Color) {
     let r = g.dial;
     let center = g.at(0.0, DATE_Y);
     let (hw, hh) = (r * DATE_SIZE.0 / 2.0, r * DATE_SIZE.1 / 2.0);
@@ -211,28 +211,29 @@ fn draw_date_aperture(frame: &mut Frame, g: &Geom) {
     ] {
         frame.fill(&path, color);
     }
-    frame.fill_rectangle(
-        corner(-1.0, -1.0, 0.0),
-        Size::new(2.0 * hw, 2.0 * hh),
-        DATE_DISC,
-    );
+    frame.fill_rectangle(corner(-1.0, -1.0, 0.0), Size::new(2.0 * hw, 2.0 * hh), disc);
 }
 
-/// The date disc behind the aperture at 6, white figures on black. Under
-/// a window at 6 the disc's rim moves from left to right.
+/// A disc in the dial's colour, printed as the dial is: white figures on
+/// black, as the face was designed.
+fn date_print(ctx: &Context, g: &Geom) -> DatePrint {
+    ctx.matched_date(g.tint.of(DATE_DISC), ctx.print(PRINT))
+}
+
+/// The date disc behind the aperture at 6. Under a window at 6 the disc's
+/// rim moves from left to right.
 pub fn date_discs(size: Size, ctx: &Context) -> Vec<DateDisc> {
-    let g = ctx.design.geom(size);
+    let g = ctx.design.geom(size).tinted(ctx.dial_tint(DIAL_CENTER));
     let r = g.dial;
     let rd = ctx.reading;
     vec![DateDisc {
         center: g.at(0.0, DATE_Y),
         size: Size::new(r * DATE_SIZE.0, r * DATE_SIZE.1),
         travel: Travel::Slide(Vector::new(r * 0.15, 0.0)),
-        ground: DATE_DISC,
+        print: date_print(ctx, &g),
         figures: Figures::Sans {
             height: r * 0.068,
             weight: 0.14,
-            color: PRINT,
         },
         texts: DateDisc::days(rd.date),
         offset: date_disc_offset(rd.hour, rd.minute, rd.seconds) as f32,

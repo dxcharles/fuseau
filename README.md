@@ -77,7 +77,7 @@ The first build downloads dependencies. City search and timekeeping run offline.
 ### Customize one watch
 
 - Click a dial or its **Edit** button to open a live preview. Use **Ctrl+E** or **⌘E** to edit the watch under the pointer or the first watch. The Left and Right arrows switch watches. Press **Enter** or **Escape**, or click **Done** at the bottom of the controls, to return to the grid. Preset changes save as you go.
-- Choose the face, case, hands, lettering and dial beside the preview. On narrow windows the controls scroll below the watch. Guilloché offers an optional date window. On a dark dial, **Improve contrast** can lighten hard-to-read hands or lettering.
+- Choose the face, case, hands, lettering and dial beside the preview. On narrow windows the controls scroll below the watch. Guilloché offers an optional date window. Faces that show the date on a single disc offer **Roulette date**, a white disc with the even days in red. On a dark dial, **Improve contrast** can lighten hard-to-read hands or lettering.
 - Under **Case**, choose **Midnight Blue** or click the multicolor **+** for a custom finish. Pick a hue on the strip, then drag right for more saturation or up for more brightness. You can also enter a six-digit sRGB hex value such as `#192E52`. **Apply** saves the preview. **Cancel** or Escape discards it. **Hands**, **Lettering** and **Dial** each end in the same **+**, for any color on that watch. Custom lettering is printed exactly as chosen.
 - For quick edits, open the gear and turn on **Window → Watch hover menu**. This option is off by default. Rest the pointer on a watch to change its face and finishes, or click **Edit** for the full editor.
 
@@ -130,6 +130,8 @@ On Plongeur, the outer grip sits beyond a thin polished rim. The 60-minute scale
 
 All eleven faces support custom cases, hands and lettering. Ten offer alternate dial colors, including any custom one. Nuit keeps its starry dial.
 
+Date discs follow the watch. Émail, Guilloché and Quantième keep a light disc whatever the dial, as do the month and leap-year windows of the Grande Complication. The disc is a paler shade of a light dial. Against a dark dial it is ivory beside gold and silvered beside steel. Its figures are black, or a deep shade of the chosen lettering. Octogone, Plongeur and Aviateur have a disc in the color of the dial, printed like the rest of it. **Roulette date** is available on Émail, Guilloché, Octogone, Plongeur and Aviateur.
+
 ![Opaline with a salmon dial, Guilloché in black with rose-gold hands and a date, and Bauhaus in champagne](docs/dials.png)
 
 ## Settings and limitations
@@ -144,6 +146,12 @@ Preferences live in `settings.ron` in the platform configuration directory. If F
 
 The moon phase and power reserves are simulations. The reserves are wound by hand at 08:00, the Aviateur only once its eight days have run out. Date discs creep through the late evening and snap over at midnight; the Quantième’s outsize date jumps in an instant. Its tens window is empty before the 10th, and after a month shorter than 31 days it steps through the missing days in the first seconds after midnight. The simple day/night indicators use 06:00 to 18:00 local time. Astronomique uses the calculated daylight period. Changes to the system zone are checked about once a minute while running. Graphics support varies by driver and compositor. Try `ICED_BACKEND=tiny-skia` for software rendering. It uses a solid background.
 
+### GPU rendering
+
+On a discrete GPU, Fuseau draws dials and hands at twice the window's resolution and averages the result. Edges are smoother, and fine rings and seconds hands stay unbroken at small sizes. The ray-traced cases already take eight rays per pixel. Displays scaled to 175% or more keep the standard 4× multisampling, as do integrated GPUs and windows larger than about four million pixels. A 2560 × 1440 window fits.
+
+Supersampling uses about 85 MB more graphics memory for a 1400 × 900 window. Run `FUSEAU_SUPERSAMPLE=2 fuseau` to try it on an integrated GPU, or `FUSEAU_SUPERSAMPLE=1 fuseau` to turn it off.
+
 ### CPU rendering
 
 The software renderer reuses painted dials and draws the moving parts in parallel. It automatically uses up to eight CPU threads, including the main thread, subject to available parallelism. The watches still beat eight times per second. To limit CPU use on a shared Linux desktop, for example, run `ICED_BACKEND=tiny-skia FUSEAU_CPU_THREADS=4 fuseau`. Set the limit to `1` to compare single-threaded rendering. This setting has no effect on GPU rendering.
@@ -156,7 +164,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --all-targets
 ```
 
-The tests render all eleven faces with the software renderer. On a machine with a GPU, run `cargo test --locked traced -- --ignored` to check ray-traced rendering, the case preview and narrow windows.
+The tests render all eleven faces with the software renderer. On a machine with a GPU, run `cargo test --locked traced -- --ignored` to check ray-traced rendering, the case preview and narrow windows. On a discrete GPU, `cargo test --locked supersamples -- --ignored` checks the smoother edges.
 
 For frame timings, run `cargo test --release --locked cpu_grid_frame_times -- --ignored --nocapture`. Use `gpu_grid_frame_times` to measure standard GPU rendering and ray-traced Cyclorama. Both tests report the median and 95th percentile over 40 frames of a ten-watch grid at 1× and 2× display scale. They exclude startup, window presentation and remote desktop latency.
 

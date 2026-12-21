@@ -73,7 +73,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
         rgba(ink, 0.75),
     );
 
-    draw_date_window(frame, &g);
+    draw_date_window(frame, &g, date_print(ctx).ground);
     draw_day_night(frame, &g, ctx.reading.is_day(), case);
 }
 
@@ -93,11 +93,13 @@ fn draw_minute_track(frame: &mut Frame, g: &Geom, ink: Color) {
 }
 
 const DATE_SIZE: (f32, f32) = (0.17, 0.13);
+/// The window's distance from the centre, in dial radii.
+const DATE_AT: f32 = 0.50;
 
-fn draw_date_window(frame: &mut Frame, g: &Geom) {
+fn draw_date_window(frame: &mut Frame, g: &Geom, disc: Color) {
     let r = g.dial;
     let size = Size::new(r * DATE_SIZE.0, r * DATE_SIZE.1);
-    let center = g.polar(r * 0.50, TAU / 4.0);
+    let center = g.polar(r * DATE_AT, TAU / 4.0);
     let top_left = Point::new(center.x - size.width / 2.0, center.y - size.height / 2.0);
 
     let pad = r * 0.012;
@@ -106,7 +108,13 @@ fn draw_date_window(frame: &mut Frame, g: &Geom) {
         Size::new(size.width + 2.0 * pad, size.height + 2.0 * pad),
         rgb(0xB8, 0xB0, 0xA2),
     );
-    frame.fill_rectangle(top_left, size, DATE_DISC_WHITE);
+    frame.fill_rectangle(top_left, size, disc);
+}
+
+/// A light disc in the enamel's own tone.
+fn date_print(ctx: &Context) -> DatePrint {
+    let ground = ground(ctx);
+    ctx.light_date(ground.tone(DATE_AT), ground.case)
 }
 
 /// The date disc behind the window at 3.
@@ -115,14 +123,11 @@ pub fn date_discs(size: Size, ctx: &Context) -> Vec<DateDisc> {
     let r = g.dial;
     let rd = ctx.reading;
     vec![DateDisc {
-        center: g.polar(r * 0.50, TAU / 4.0),
+        center: g.polar(r * DATE_AT, TAU / 4.0),
         size: Size::new(r * DATE_SIZE.0, r * DATE_SIZE.1),
         travel: Travel::Slide(Vector::new(0.0, -r * 0.15)),
-        ground: DATE_DISC_WHITE,
-        figures: Figures::Serif {
-            size: r * 0.11,
-            color: INK,
-        },
+        print: date_print(ctx),
+        figures: Figures::Serif { size: r * 0.11 },
         texts: DateDisc::days(rd.date),
         offset: date_disc_offset(rd.hour, rd.minute, rd.seconds) as f32,
         shade: 0.22,

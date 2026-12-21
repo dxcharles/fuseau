@@ -103,9 +103,10 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     draw_weekday_scale(frame, day_sub, r * SUB_R, ink);
     draw_date_scale(frame, date_sub, r * SUB_R, ink);
     let metal = ctx.furniture_metal(WHITE_GOLD);
+    let print = window_print(ctx);
     for center in [day_sub, date_sub] {
         let (at, size) = window_geometry(center, r * SUB_R);
-        bevelled_date_window(frame, at, size, metal);
+        bevelled_date_window(frame, at, size, metal, print.ground);
     }
     // Only the changing discs need a separate, clipped canvas layer.
     if !changing_discs(ctx) {
@@ -114,7 +115,7 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
             .zip(inscriptions(ctx.calendar))
         {
             let (at, size) = window_geometry(center, r * SUB_R);
-            draw_window_text(frame, at, size, text);
+            draw_window_text(frame, at, size, text, print);
         }
     }
 
@@ -378,10 +379,24 @@ fn inscriptions(cal: Calendar) -> [&'static str; 2] {
     ]
 }
 
-fn draw_window_text(frame: &mut Frame, c: Point, size: Size, text: &str) {
+/// The month and leap-year discs: light, in the dial's own tone, beside
+/// the metal of their frames.
+fn window_print(ctx: &Context) -> DatePrint {
+    let at = (SUB_X * SUB_X + (SUB_R * 0.715).powi(2)).sqrt();
+    ctx.light_date(ground(ctx).tone(at), ctx.furniture_metal(WHITE_GOLD))
+}
+
+fn draw_window_text(frame: &mut Frame, c: Point, size: Size, text: &str, print: DatePrint) {
     let tl = Point::new(c.x - size.width * 0.5, c.y - size.height * 0.5);
-    frame.fill_rectangle(tl, size, DATE_DISC_WHITE);
-    label(frame, text, c, size.height * 0.82, fonts::DIAL_ROMAN, INK);
+    frame.fill_rectangle(tl, size, print.ground);
+    label(
+        frame,
+        text,
+        c,
+        size.height * 0.82,
+        fonts::DIAL_ROMAN,
+        print.figure(text),
+    );
     let shade: Fill = gradient::Linear::new(tl, Point::new(tl.x, tl.y + size.height * 0.42))
         .add_stop(0.0, rgba(Color::BLACK, 0.23))
         .add_stop(1.0, rgba(Color::BLACK, 0.0))
@@ -399,6 +414,7 @@ pub fn date_discs(size: Size, ctx: &Context) -> Vec<DateDisc> {
     let g = ctx.design.geom(size);
     let before = inscriptions(motion.from);
     let after = inscriptions(ctx.calendar);
+    let print = window_print(ctx);
     [-SUB_X, SUB_X]
         .into_iter()
         .enumerate()
@@ -408,10 +424,9 @@ pub fn date_discs(size: Size, ctx: &Context) -> Vec<DateDisc> {
                 center,
                 size,
                 travel: Travel::Slide(Vector::new(0.0, size.height * 1.12)),
-                ground: DATE_DISC_WHITE,
+                print,
                 figures: Figures::Serif {
                     size: size.height * 0.82,
-                    color: INK,
                 },
                 texts: [before[i].into(), after[i].into(), String::new()],
                 offset: if before[i] == after[i] {

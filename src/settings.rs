@@ -52,6 +52,10 @@ pub struct WatchConfig {
     /// Show the date window on faces where it is optional (Guilloché).
     #[serde(default)]
     pub date: bool,
+    /// Print the date as a roulette disc, the even days in red, on faces
+    /// that show it on a single disc.
+    #[serde(default)]
+    pub roulette: bool,
     /// How matte the case is, 0..=1; None uses the global level.
     #[serde(default)]
     pub matte: Option<f32>,
@@ -101,6 +105,9 @@ pub struct Settings {
     /// Show the optional date window on the home watch.
     #[serde(default)]
     pub home_date: bool,
+    /// Print the home watch's date as a roulette disc.
+    #[serde(default)]
+    pub home_roulette: bool,
     /// How solid the window background is: 1 opaque, lower lets the
     /// desktop show through around the watches.
     #[serde(default = "default_opacity")]
@@ -296,6 +303,7 @@ impl Settings {
                 lettering: None,
                 dial: None,
                 date: false,
+                roulette: false,
                 matte: None,
                 subsurface: None,
             })
@@ -314,6 +322,7 @@ impl Settings {
             home_lettering: None,
             home_dial: None,
             home_date: false,
+            home_roulette: false,
             opacity: default_opacity(),
             matte: default_matte(),
             subsurface: 0.0,
@@ -354,6 +363,7 @@ impl Settings {
             home_lettering: self.home_lettering.take(),
             home_dial: self.home_dial.take(),
             home_date: self.home_date,
+            home_roulette: self.home_roulette,
             home_matte: self.home_matte,
             home_subsurface: self.home_subsurface,
             ..fresh
@@ -448,6 +458,7 @@ mod tests {
         let mut s = Settings::first_run();
         s.winding_crowns = true;
         s.lighting_softness = 0.36;
+        s.watches[1].roulette = true;
         let text = ron::ser::to_string_pretty(&s, Default::default()).unwrap();
         let back: Settings = ron::from_str(&text).unwrap();
         assert_eq!(s, back);
@@ -476,6 +487,7 @@ mod tests {
         assert_eq!(s.lighting_softness, 0.5);
         assert!(!s.auto_hide && !s.full_menu && !s.hover_menu && !s.winding_crowns);
         assert_eq!(s.scale, Scale(100));
+        assert!(!s.home_roulette && !s.watches[0].roulette);
     }
 
     #[test]
@@ -486,6 +498,8 @@ mod tests {
         s.watches[1].matte = Some(0.9);
         s.home = Some(find_city("Paris", "Europe/Paris"));
         s.home_dial = Some("salmon".into());
+        s.home_roulette = true;
+        s.watches[1].roulette = true;
         s.theme = "ivory".into();
         s.case = "platinum".into();
         s.size = WatchSize::Large;
@@ -501,6 +515,7 @@ mod tests {
             (s.home.clone(), s.watches.clone(), s.home_dial.clone()),
             clocks
         );
+        assert!(s.home_roulette);
         let fresh = Settings::first_run();
         assert!(!s.winding_crowns);
         assert_eq!(s.lighting_softness, 0.5);
