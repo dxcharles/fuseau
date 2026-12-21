@@ -223,13 +223,23 @@ struct Search {
     selected: usize,
 }
 
-/// A watch being dragged to a new place in the grid.
+/// A press on a watch. Released where it landed, it is a click and opens
+/// the editor. Once the pointer has moved it is a drag, which carries the
+/// watch to a new place in the grid.
 struct Drag {
-    id: u64,
+    /// None: the home watch, which stays first and is never carried.
+    id: Option<u64>,
     /// Order before the drag, restored if it is cancelled.
     original: Vec<u64>,
-    moved: bool,
+    /// Where on the watch the press landed, once the pointer has told.
+    origin: Option<iced::Point>,
+    /// The pointer has moved too far for a click: the watch is in hand.
+    lifted: bool,
 }
+
+/// How far the pointer may slip between press and release for a click
+/// still to be one. A finger pressing on a trackpad rarely holds still.
+const DRAG_SLOP: f32 = 6.0;
 
 /// What a toast's Undo puts back.
 enum Undo {
@@ -314,6 +324,8 @@ pub struct App {
     added: Option<(u64, Instant)>,
     pending_level: Option<(SharedField, Box<Settings>)>,
     hover: Option<Hover>,
+    /// Where the pointer last was on a watch (None: the home watch).
+    pointer: Option<(Option<u64>, iced::Point)>,
     /// Built from the theme setting; kept so it isn't rebuilt every frame.
     theme: Theme,
     /// The renderer can show the desktop through the window. False until
@@ -337,15 +349,17 @@ pub enum Message {
     Pick(usize),
     Remove(u64),
     Move(u64, i32),
-    /// Pointer pressed on a watch: pick it up.
-    DragStart(u64),
+    /// Pointer pressed on a watch (None: the home watch). It becomes a
+    /// drag if the pointer moves, and is a click otherwise.
+    DragStart(Option<u64>),
     /// Pointer entered a watch (None: the home watch): its controls show
     /// once it has rested there, and a watch being dragged moves here.
     DragOver(Option<u64>),
     /// Pointer left a watch (None: the home watch).
     Leave(Option<u64>),
-    /// Pointer moved over a watch (None: the home watch).
-    Stir(Option<u64>),
+    /// Pointer moved over a watch (None: the home watch), to this point of
+    /// its card.
+    Stir(Option<u64>, iced::Point),
     /// Left button released anywhere.
     DragEnd,
     CancelDrag,
@@ -483,6 +497,7 @@ impl App {
             added: None,
             pending_level: None,
             hover: None,
+            pointer: None,
             theme,
             see_through: false,
             // Headless tests draw on the CPU.
@@ -816,7 +831,7 @@ impl App {
                     | Message::Pointer(_)
                     | Message::PointerDown
                     | Message::DragEnd
-                    | Message::Stir(_)
+                    | Message::Stir(..)
                     | Message::Leave(_)
                     | Message::DragOver(_)
             )
@@ -970,11 +985,22 @@ impl App {
             Message::DragStart(id) => {
                 self.drag = Some(Drag {
                     id,
-                    moved: false,
+                    origin: self
+                        .pointer
+                        .filter(|(over, _)| *over == id)
+                        .map(|(_, at)| at),
+                    lifted: false,
                     original: self.settings.watches.iter().map(|w| w.id).collect(),
                 });
             }
-            Message::Stir(id) => {
+            Message::Stir(id, at) => {
+                self.pointer = Some((id, at));
+                if let Some(drag) = self.drag.as_mut().filter(|d| d.id == id) {
+                    match drag.origin {
+                        Some(origin) => drag.lifted |= origin.distance(at) > DRAG_SLOP,
+                        None => drag.origin = Some(at),
+                    }
+                }
                 let now = self.last_frame;
                 match self.hover.as_mut().filter(|h| h.id == id) {
                     Some(h) => h.stir(now),
@@ -982,16 +1008,21 @@ impl App {
                 }
             }
             Message::Leave(id) => {
+                self.pointer = None;
+                // Off the watch that was pressed: it is being carried.
+                if let Some(drag) = self.drag.as_mut().filter(|d| d.id == id) {
+                    drag.lifted = true;
+                }
                 if let Some(h) = self.hover.as_mut().filter(|h| h.id == id) {
                     h.left = Some(self.last_frame);
                 }
             }
             Message::DragOver(target) => {
                 self.hover = Some(Hover::enter(self.hover, target, self.last_frame));
-                if let Some(drag) = &mut self.drag {
+                if let Some(drag) = self.drag.as_mut().filter(|d| d.id != target) {
+                    drag.lifted = true;
                     let order: Vec<u64> = self.settings.watches.iter().map(|w| w.id).collect();
-                    if let Some(order) = drag_order(&order, drag.id, target) {
-                        drag.moved = true;
+                    if let Some(order) = drag.id.and_then(|id| drag_order(&order, id, target)) {
                         self.reorder(&order);
                     }
                 }
@@ -1002,13 +1033,19 @@ impl App {
                     let now: Vec<u64> = self.settings.watches.iter().map(|w| w.id).collect();
                     if now != drag.original {
                         self.persist();
-                    } else if !drag.moved
+                    } else if !drag.lifted
                         && self
                             .hover
-                            .is_some_and(|h| h.left.is_none() && h.id == Some(drag.id))
-                        && let Some(index) = self.watches.iter().position(|w| w.id == Some(drag.id))
+                            .is_some_and(|h| h.left.is_none() && h.id == drag.id)
                     {
-                        return self.update(Message::Edit(index + 1));
+                        // Pressed and released in place: a click.
+                        let index = match drag.id {
+                            None => Some(0),
+                            id => self.watches.iter().position(|w| w.id == id).map(|i| i + 1),
+                        };
+                        if let Some(index) = index {
+                            return self.update(Message::Edit(index));
+                        }
                     }
                 }
             }
@@ -1818,11 +1855,9 @@ impl App {
         let p = self.palette();
         let id = w.id;
         let base = self.watch_view(w, side, false);
-        let dragging = self.drag.as_ref().map(|d| d.id);
-        let lifted = self
-            .drag
-            .as_ref()
-            .is_some_and(|d| d.moved && Some(d.id) == id)
+        // A press is only a drag once the pointer has moved.
+        let carried = self.drag.as_ref().filter(|d| d.lifted).map(|d| d.id);
+        let lifted = carried.is_some_and(|carried| carried.is_some() && carried == id)
             || self.added.is_some_and(|(id, _)| Some(id) == w.id);
         // The watch being carried is outlined where it will land.
         let base = container(base).padding(8).style(move |_| container::Style {
@@ -1845,24 +1880,25 @@ impl App {
             ..Default::default()
         });
 
-        // Press to pick a watch up; entering another while carrying moves it
-        // there. The home watch stays first and can't be picked up.
+        // Press and move to pick a watch up; entering another while carrying
+        // moves it there. Press and release in place to edit it. The home
+        // watch stays first: it can be clicked, not carried.
         let mut area = mouse_area(base)
             .on_enter(Message::DragOver(w.id))
-            .on_move(move |_| Message::Stir(id))
+            .on_move(move |at| Message::Stir(id, at))
             .on_exit(Message::Leave(w.id));
-        area = match (w.id, dragging) {
-            (_, Some(_)) => area.interaction(mouse::Interaction::Grabbing),
-            (Some(id), None) => area
+        area = match (carried, id) {
+            (Some(_), _) => area.interaction(mouse::Interaction::Grabbing),
+            (None, Some(_)) => area
                 .on_press(Message::DragStart(id))
                 .interaction(mouse::Interaction::Grab),
             (None, None) => area
-                .on_press(Message::Edit(0))
+                .on_press(Message::DragStart(None))
                 .interaction(mouse::Interaction::Pointer),
         };
 
         // Hide the controls while dragging so they don't flicker across.
-        if dragging.is_some() {
+        if carried.is_some() {
             return area.into();
         }
         // …until the pointer has rested on this watch, and once it idles.

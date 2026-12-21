@@ -72,7 +72,7 @@ The first build downloads dependencies. City search and timekeeping run offline.
 - A new installation starts with eight different watches. Existing collections keep their cities, order and individual finishes.
 - The first watch follows the system time zone. Click its city to choose a home city. Open its editor and choose **Use system** to go back. Day labels compare with the computer’s local date.
 - Click any city name to replace that city while keeping its watch. Search scrolls to the keyboard selection. Newly added watches are brought into view and briefly outlined.
-- Drag a watch onto another to reorder it. Escape cancels the drag. The editor also offers **Remove watch**. Rest the pointer on a watch for a moment to show **Edit** and, on every watch but the first, **×** to remove it. After removal, choose **Undo** to restore the watch.
+- Drag a watch onto another to reorder it. It lifts as soon as the pointer moves, and the first watch stays in place. Escape cancels the drag. The editor also offers **Remove watch**. Rest the pointer on a watch for a moment to show **Edit** and, on every watch but the first, **×** to remove it. After removal, choose **Undo** to restore the watch.
 
 ### Customize one watch
 

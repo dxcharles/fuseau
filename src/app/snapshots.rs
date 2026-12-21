@@ -1562,3 +1562,198 @@ fn roulette_date_is_offered_and_printed_on_a_single_disc() {
     let _ = app.update(Message::SetWatchDate(id, true));
     assert!(offered(&app).is_some());
 }
+
+/// The app as the runtime drives it: each event goes through the view built
+/// from the state the last one left, then to the global listener, and the
+/// messages are applied before the next event.
+struct Session {
+    app: App,
+    cache: iced_runtime::user_interface::Cache,
+    renderer: iced::Renderer,
+    cursor: mouse::Cursor,
+}
+
+impl Session {
+    fn new(app: App) -> Self {
+        Self {
+            app,
+            cache: Default::default(),
+            renderer: renderer(),
+            cursor: mouse::Cursor::Unavailable,
+        }
+    }
+
+    fn send(&mut self, event: Event) {
+        if let Event::Mouse(mouse::Event::CursorMoved { position }) = event {
+            self.cursor = mouse::Cursor::Available(position);
+        }
+        let mut ui = UserInterface::build(
+            self.app.view(),
+            iced::Size::new(1400.0, 900.0),
+            std::mem::take(&mut self.cache),
+            &mut self.renderer,
+        );
+        let mut messages = Vec::new();
+        let (_, statuses) = ui.update(
+            std::slice::from_ref(&event),
+            self.cursor,
+            &mut self.renderer,
+            &mut iced_core::clipboard::Null,
+            &mut messages,
+        );
+        self.cache = ui.into_cache();
+        messages.extend(on_event(event, statuses[0], window::Id::unique()));
+        for message in messages {
+            let _ = self.app.update(message);
+        }
+    }
+
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.send(Event::Mouse(mouse::Event::CursorMoved {
+            position: iced::Point::new(x, y),
+        }));
+    }
+
+    /// The pointer arrives on a watch and presses it.
+    fn press_at(&mut self, x: f32, y: f32) {
+        self.move_to(x - 2.0, y);
+        self.move_to(x, y);
+        self.send(Event::Mouse(mouse::Event::ButtonPressed(
+            mouse::Button::Left,
+        )));
+    }
+
+    /// Carries what is pressed along a straight line, as a hand does: in
+    /// small steps.
+    fn drag_to(&mut self, x: f32, y: f32) {
+        let from = self.cursor.position().unwrap();
+        let steps = (from.distance(iced::Point::new(x, y)) / 20.0)
+            .ceil()
+            .max(1.0) as u32;
+        for step in 1..=steps {
+            let t = step as f32 / steps as f32;
+            self.move_to(from.x + (x - from.x) * t, from.y + (y - from.y) * t);
+        }
+    }
+
+    fn release(&mut self) {
+        self.send(Event::Mouse(mouse::Event::ButtonReleased(
+            mouse::Button::Left,
+        )));
+    }
+
+    fn order(&self) -> Vec<u64> {
+        self.app
+            .watches
+            .iter()
+            .filter_map(|w| w.id)
+            .take(3)
+            .collect()
+    }
+}
+
+/// The first row of the grid, 1400 wide: the home watch and two others.
+const ROW: f32 = 260.0;
+const HOME_AT: f32 = 190.0;
+const FIRST_AT: f32 = 532.0;
+const SECOND_AT: f32 = 868.0;
+
+/// A press released where it landed is a click, and opens the editor only
+/// then. One that moves is a drag: the watch is in hand at once, and
+/// letting go never opens the editor.
+#[test]
+fn a_still_press_edits_and_a_moving_one_carries_the_watch() {
+    let pressed = |x: f32| {
+        let mut s = Session::new(scene());
+        s.press_at(x, ROW);
+        s
+    };
+    for (x, index) in [(HOME_AT, 0), (FIRST_AT, 1), (SECOND_AT, 2)] {
+        let mut s = pressed(x);
+        assert_eq!(s.app.editing, None, "pressed at {x}");
+        s.release();
+        assert_eq!(s.app.editing, Some(index), "clicked at {x}");
+    }
+    // A finger pressing on a trackpad slips a little: still a click.
+    let mut s = pressed(FIRST_AT);
+    s.move_to(FIRST_AT + 3.0, ROW + 2.0);
+    assert!(s.app.drag.as_ref().is_some_and(|d| !d.lifted));
+    s.release();
+    assert_eq!(s.app.editing, Some(1));
+    // Further, and the watch is carried before it has reached another.
+    // Set down where it was, nothing moves and nothing opens.
+    let mut s = pressed(FIRST_AT);
+    s.move_to(FIRST_AT + 12.0, ROW + 4.0);
+    assert!(s.app.drag.as_ref().is_some_and(|d| d.lifted));
+    s.release();
+    assert!(s.app.drag.is_none());
+    assert_eq!((s.app.editing, s.order()), (None, vec![1, 2, 3]));
+    // Carried onto a neighbour it takes that place, in either direction.
+    for (from, to, order) in [
+        (FIRST_AT, SECOND_AT, [2, 1, 3]),
+        (SECOND_AT, FIRST_AT, [2, 1, 3]),
+        (SECOND_AT, HOME_AT, [2, 1, 3]),
+    ] {
+        let mut s = pressed(from);
+        s.drag_to(to, ROW + 6.0);
+        s.release();
+        assert_eq!((s.app.editing, s.order()), (None, order.to_vec()));
+        assert_eq!(s.app.settings.watches[0].id, order[0], "saved");
+    }
+    // The home watch stays first. Dragging it moves and opens nothing.
+    let mut s = pressed(HOME_AT);
+    s.drag_to(SECOND_AT, ROW);
+    s.release();
+    assert_eq!((s.app.editing, s.order()), (None, vec![1, 2, 3]));
+    // Let go between two watches, the one in hand stays where it got to.
+    let mut s = pressed(FIRST_AT);
+    s.drag_to(SECOND_AT, ROW);
+    s.drag_to(SECOND_AT, 30.0);
+    s.release();
+    assert_eq!((s.app.editing, s.order()), (None, vec![2, 1, 3]));
+}
+
+/// A change of settings before the app is shown.
+type Setup = fn(&mut App);
+
+/// Dragging works the same whatever is laid over or under the watches.
+#[test]
+fn watches_are_carried_under_every_layout() {
+    let layouts: [(&str, Setup); 5] = [
+        ("ray traced", |app| {
+            app.gpu = true;
+            app.settings.ray_traced = true;
+        }),
+        ("hover menu", |app| app.settings.hover_menu = true),
+        ("integrated title bar", |app| {
+            app.gpu = true;
+            app.title.lock().unwrap().insets = Some(title_bar_tests::WINDOWS);
+        }),
+        ("hidden menu", |app| app.settings.auto_hide = true),
+        ("winding crowns", |app| app.settings.winding_crowns = true),
+    ];
+    for (name, set) in layouts {
+        let mut app = scene();
+        set(&mut app);
+        app.rebuild();
+        let mut s = Session::new(app);
+        // The pointer rests on the watch until its controls show, then
+        // the watch is pressed below them.
+        s.move_to(FIRST_AT - 2.0, ROW + 40.0);
+        let start = s.app.last_frame;
+        for n in 1..=100 {
+            let _ = s
+                .app
+                .update(Message::Frame(start + Duration::from_millis(n * 16)));
+        }
+        s.press_at(FIRST_AT, ROW + 40.0);
+        assert!(s.app.drag.is_some(), "{name}: nothing picked up");
+        s.drag_to(SECOND_AT, ROW + 40.0);
+        s.release();
+        assert_eq!((s.app.editing, s.order()), (None, vec![2, 1, 3]), "{name}");
+        // And a click still edits.
+        s.press_at(SECOND_AT, ROW + 40.0);
+        s.release();
+        assert_eq!(s.app.editing, Some(2), "{name}");
+    }
+}
