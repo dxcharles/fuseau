@@ -1150,15 +1150,20 @@ fn draw_tourbillon(
 
 // ================================================================= moving
 
+/// What never rests: the tourbillon, and the calendar hands as they jump.
+/// It lies beneath the hands of `draw_moving`.
+pub fn draw_running(frame: &mut Frame, ctx: &Context) {
+    let g = ctx.design.geom(frame.size());
+    if jump_active(ctx) {
+        draw_calendar_hands(frame, &g, ctx, jump(ctx));
+    }
+    draw_mechanism(frame, ctx, g.at(0.0, TOURB_Y), g.dial * TOURB_R);
+}
+
 pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let blued = ctx.hand_color(BLUED);
     let g = ctx.design.geom(frame.size());
     let r = g.dial;
-
-    if jump_active(ctx) {
-        draw_calendar_hands(frame, &g, ctx, jump(ctx));
-    }
-    draw_mechanism(frame, ctx, g.at(0.0, TOURB_Y), r * TOURB_R);
 
     let a = &ctx.angles;
     let (hour, minute) = (Pomme::hour(r), Pomme::minute(r, 0.90));

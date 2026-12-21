@@ -1331,7 +1331,7 @@ pub fn date_window(frame: &mut Frame, center: Point, size: Size, frame_color: Co
 pub const DATE_DISC_WHITE: Color = rgb(0xFE, 0xFE, 0xFC);
 
 /// The figures printed on a date disc.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Figures {
     /// Set in the dial's roman face.
     Serif { size: f32, color: Color },
@@ -1344,7 +1344,7 @@ pub enum Figures {
 }
 
 /// The path of a date disc's figures past its aperture.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Travel {
     /// A disc so large that its rim passes the aperture in a straight
     /// line: the figures move this far for one date step.
@@ -1357,7 +1357,7 @@ pub enum Travel {
 /// A date disc as seen through its aperture in the dial. Drawn in a
 /// layer of its own, clipped to the aperture, between dial and hands: the
 /// disc turns under the dial, so its figures slide past the opening.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct DateDisc {
     /// The aperture.
     pub center: Point,

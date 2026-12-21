@@ -2,7 +2,8 @@
 //!
 //! Each face draws two layers: a static dial (cached, redrawn only when what
 //! it shows changes: date, day/night, moon position) and the moving parts
-//! (hands, tourbillon), redrawn every frame.
+//! (hands, tourbillon). Hands at rest between beats and seated date discs
+//! are kept from the previous frame; anything in motion is redrawn.
 
 use iced::mouse;
 use iced::widget::canvas::{self, Frame, Geometry};
@@ -12,11 +13,12 @@ use crate::complications::Calendar;
 use crate::movement::Escapement;
 use crate::movement::HandAngles;
 use crate::time::Reading;
+use std::cell::RefCell;
 use std::time::Instant;
 
 use super::common::{
-    BLACK_STEEL, BLACK_STEEL_MATTE, BLACK_STEEL_POLISHED, BLUED_LIGHT, BLUED_STEEL, PLATINUM,
-    ROSE_GOLD, Tint, YELLOW_GOLD, draw_cap, draw_metal_cap, lerp, luminance,
+    BLACK_STEEL, BLACK_STEEL_MATTE, BLACK_STEEL_POLISHED, BLUED_LIGHT, BLUED_STEEL, DateDisc,
+    PLATINUM, ROSE_GOLD, Tint, YELLOW_GOLD, draw_cap, draw_metal_cap, lerp, luminance,
 };
 use super::{
     astronomique, aviateur, bauhaus, email, grand, guilloche, nuit, octogone, opaline, plongeur,
@@ -607,6 +609,88 @@ impl Context<'_> {
 
 pub type Tick<Message> = (Instant, fn(Instant) -> Message);
 
+impl FaceKind {
+    /// Whether something on this face moves between beats: the tourbillon,
+    /// a date disc snapping over at midnight or a reserve hand being wound.
+    pub fn animating(self, r: &Reading) -> bool {
+        self == FaceKind::Grande || self.unsettled(r)
+    }
+
+    /// Whether the hands or discs are in motion apart from the beat.
+    fn unsettled(self, r: &Reading) -> bool {
+        use crate::complications as c;
+        c::date_snapping(r.hour, r.minute, r.seconds)
+            || match self {
+                FaceKind::Aviateur => c::eight_day_winding(r.date, r.hour, r.minute, r.seconds),
+                FaceKind::Quantieme => {
+                    c::daily_winding(r.hour, r.minute, r.seconds)
+                        || c::outsize_date_stepping(r.date, r.hour, r.minute, r.seconds)
+                }
+                _ => false,
+            }
+    }
+}
+
+/// Everything the moving layer of a resting watch depends on. Readings
+/// that follow the time continuously are left out: they are redrawn on
+/// each beat, eight times a second, when `reading.seconds` moves on.
+#[derive(PartialEq)]
+struct Pose {
+    kind: FaceKind,
+    design: super::case::Design,
+    case: Option<Metal>,
+    hands: Finish,
+    lettering: Finish,
+    dial: DialColor,
+    matte: f32,
+    subsurface: f32,
+    traced: bool,
+    lighting: super::traced::Lighting,
+    date: bool,
+    /// `seconds` holds the beat the hand rests on.
+    reading: Reading,
+    southern: bool,
+    daylight: Option<crate::solar::Daylight>,
+}
+
+impl Pose {
+    /// None while anything is in motion, including the seconds hand as it
+    /// settles after a beat.
+    fn resting(kind: FaceKind, ctx: &Context) -> Option<Self> {
+        let r = ctx.reading;
+        if kind.unsettled(r) || ctx.escapement.rest_delay(r.seconds).is_zero() {
+            return None;
+        }
+        Some(Self {
+            kind,
+            design: ctx.design,
+            case: ctx.case,
+            hands: ctx.hands,
+            lettering: ctx.lettering,
+            dial: ctx.dial,
+            matte: ctx.matte,
+            subsurface: ctx.subsurface,
+            traced: ctx.traced,
+            lighting: ctx.lighting,
+            date: ctx.date,
+            reading: Reading {
+                seconds: ctx.escapement.beat(r.seconds),
+                ..r.clone()
+            },
+            southern: ctx.southern,
+            daylight: ctx.daylight.cloned(),
+        })
+    }
+}
+
+/// Geometry one canvas keeps between frames.
+#[derive(Default)]
+pub struct Kept {
+    hands: canvas::Cache,
+    pose: RefCell<Option<Pose>>,
+    discs: RefCell<Vec<(DateDisc, canvas::Cache)>>,
+}
+
 /// Canvas program for one watch.
 pub struct WatchFace<'a, Message> {
     pub tick: Option<Tick<Message>>,
@@ -616,11 +700,11 @@ pub struct WatchFace<'a, Message> {
 }
 
 impl<Message> canvas::Program<Message> for WatchFace<'_, Message> {
-    type State = ();
+    type State = Kept;
 
     fn update(
         &self,
-        _: &mut (),
+        _: &mut Kept,
         event: &iced::Event,
         _: Rectangle,
         _: mouse::Cursor,
@@ -641,7 +725,7 @@ impl<Message> canvas::Program<Message> for WatchFace<'_, Message> {
 
     fn draw(
         &self,
-        _state: &(),
+        kept: &Kept,
         renderer: &Renderer,
         _theme: &Theme,
         bounds: Rectangle,
@@ -677,20 +761,36 @@ impl<Message> canvas::Program<Message> for WatchFace<'_, Message> {
                 ctx.design.draw_crown(f, self.kind.ground(ctx).case);
             }
         });
-        let mut moving = Frame::new(renderer, bounds.size());
-        match self.kind {
-            FaceKind::Email => email::draw_moving(&mut moving, ctx),
-            FaceKind::Grande => grand::draw_moving(&mut moving, ctx),
-            FaceKind::Astronomique => astronomique::draw_moving(&mut moving, ctx),
-            FaceKind::Opaline => opaline::draw_moving(&mut moving, ctx),
-            FaceKind::Quantieme => quantieme::draw_moving(&mut moving, ctx),
-            FaceKind::Nuit => nuit::draw_moving(&mut moving, ctx),
-            FaceKind::Aviateur => aviateur::draw_moving(&mut moving, ctx),
-            FaceKind::Guilloche => guilloche::draw_moving(&mut moving, ctx),
-            FaceKind::Bauhaus => bauhaus::draw_moving(&mut moving, ctx),
-            FaceKind::Octogone => octogone::draw_moving(&mut moving, ctx),
-            FaceKind::Plongeur => plongeur::draw_moving(&mut moving, ctx),
-        }
+        let hands = |f: &mut Frame| match self.kind {
+            FaceKind::Email => email::draw_moving(f, ctx),
+            FaceKind::Grande => grand::draw_moving(f, ctx),
+            FaceKind::Astronomique => astronomique::draw_moving(f, ctx),
+            FaceKind::Opaline => opaline::draw_moving(f, ctx),
+            FaceKind::Quantieme => quantieme::draw_moving(f, ctx),
+            FaceKind::Nuit => nuit::draw_moving(f, ctx),
+            FaceKind::Aviateur => aviateur::draw_moving(f, ctx),
+            FaceKind::Guilloche => guilloche::draw_moving(f, ctx),
+            FaceKind::Bauhaus => bauhaus::draw_moving(f, ctx),
+            FaceKind::Octogone => octogone::draw_moving(f, ctx),
+            FaceKind::Plongeur => plongeur::draw_moving(f, ctx),
+        };
+        // Between beats nothing moves: reuse the tessellated hands.
+        let moving = match Pose::resting(self.kind, ctx) {
+            Some(pose) => {
+                let mut held = kept.pose.borrow_mut();
+                if held.as_ref() != Some(&pose) {
+                    kept.hands.clear();
+                    *held = Some(pose);
+                }
+                kept.hands.draw(renderer, bounds.size(), hands)
+            }
+            None => {
+                kept.pose.take();
+                let mut frame = Frame::new(renderer, bounds.size());
+                hands(&mut frame);
+                frame.into_geometry()
+            }
+        };
         // Date discs turn between the dial and the hands, each seen only
         // through its aperture.
         let size = bounds.size();
@@ -707,12 +807,28 @@ impl<Message> canvas::Program<Message> for WatchFace<'_, Message> {
             }
         };
         let mut layers = vec![dial];
-        for disc in discs {
-            let mut frame = Frame::with_bounds(renderer, disc.aperture());
-            disc.draw(&mut frame);
+        // A seated disc changes once a day. Its figures are drawn as
+        // shapes, so keep them rather than outline them every frame.
+        let mut held = kept.discs.borrow_mut();
+        held.truncate(discs.len());
+        for (i, disc) in discs.into_iter().enumerate() {
+            match held.get_mut(i) {
+                Some((shown, cache)) if *shown != disc => {
+                    cache.clear();
+                    *shown = disc;
+                }
+                Some(_) => {}
+                None => held.push((disc, canvas::Cache::new())),
+            }
+            let (disc, cache) = &held[i];
+            layers.push(cache.draw_with_bounds(renderer, disc.aperture(), |f| disc.draw(f)));
+        }
+        if self.kind == FaceKind::Grande {
+            let mut frame = Frame::new(renderer, size);
+            grand::draw_running(&mut frame, ctx);
             layers.push(frame.into_geometry());
         }
-        layers.push(moving.into_geometry());
+        layers.push(moving);
         layers
     }
 }
@@ -720,6 +836,58 @@ impl<Message> canvas::Program<Message> for WatchFace<'_, Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Hands are kept from one frame to the next only while they rest on
+    /// the same beat and nothing else on the face is in motion.
+    #[test]
+    fn hands_rest_between_beats() {
+        let esc = Escapement::default();
+        let reading = |hour, seconds| Reading {
+            hour,
+            minute: 0,
+            seconds,
+            date: jiff::civil::date(2026, 5, 18),
+            day_delta: 0,
+            offset_seconds: 0,
+        };
+        let pose = |kind: FaceKind, r: &Reading| {
+            let ctx = Context {
+                design: kind.design(false),
+                case: None,
+                hands: Finish::default(),
+                lettering: Finish::default(),
+                dial: DialColor::default(),
+                matte: 0.0,
+                subsurface: 0.0,
+                traced: false,
+                lighting: Default::default(),
+                date: false,
+                now: jiff::Timestamp::UNIX_EPOCH,
+                reading: r,
+                angles: crate::movement::hand_angles(r.hour, r.minute, r.seconds, &esc),
+                calendar: Calendar::new(r.date),
+                moon_age: 0.0,
+                southern: false,
+                daylight: None,
+                escapement: &esc,
+            };
+            Pose::resting(kind, &ctx)
+        };
+        // Settled on a beat: the same pose until the next one.
+        let rest = pose(FaceKind::Email, &reading(12, 30.05));
+        assert!(rest.is_some());
+        assert!(rest == pose(FaceKind::Email, &reading(12, 30.11)));
+        assert!(rest != pose(FaceKind::Email, &reading(12, 30.18)));
+        // Still recoiling from the beat.
+        assert!(pose(FaceKind::Email, &reading(12, 30.13)).is_none());
+        // A date disc snapping over, and a reserve hand being wound.
+        assert!(pose(FaceKind::Email, &reading(0, 0.05)).is_none());
+        assert!(pose(FaceKind::Quantieme, &reading(8, 0.05)).is_none());
+        // The Grande's hands rest while its tourbillon turns.
+        assert!(pose(FaceKind::Grande, &reading(12, 30.05)).is_some());
+        assert!(FaceKind::Grande.animating(&reading(12, 30.05)));
+        assert!(!FaceKind::Email.animating(&reading(12, 30.05)));
+    }
 
     #[test]
     fn case_ids_round_trip() {

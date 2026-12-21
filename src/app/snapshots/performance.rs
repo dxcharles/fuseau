@@ -162,6 +162,34 @@ fn traced_watch_reuses_and_refreshes_lighting() {
     assert!(first == render(traced::Room::Cyclorama, 0.));
 }
 
+/// Sharing three layers between the watches must not change a pixel.
+#[test]
+#[ignore = "needs a GPU"]
+fn shared_layers_match_stacked_watches() {
+    use crate::ui::passes::STACKED;
+    let Some(mut r) = gpu_renderer() else { return };
+    let mut app = scene();
+    app.gpu = true;
+    app.settings.ray_traced = true;
+    // Outline one watch and show the controls that float over another.
+    app.added = app.watches[1].id.map(|id| (id, Instant::now()));
+    let size = Size::new(1800, 890);
+    let viewport = Viewport::with_physical_size(size, 1.0);
+    let mut render = |stacked| {
+        STACKED.set(stacked);
+        draw_grid(&app, &mut r, &viewport, &mut Cache::default());
+        STACKED.set(false);
+        r.screenshot(size, 1.0, app.palette().background)
+    };
+    let (shared, stacked) = (render(false), render(true));
+    let differing = shared
+        .chunks(4)
+        .zip(stacked.chunks(4))
+        .filter(|(a, b)| a != b)
+        .count();
+    assert_eq!(differing, 0);
+}
+
 #[test]
 #[ignore = "run in release mode on a GPU to measure frame times"]
 fn gpu_grid_frame_times() {

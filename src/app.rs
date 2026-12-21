@@ -16,11 +16,12 @@ use jiff::tz::TimeZone;
 use crate::complications::{self, Calendar};
 use crate::geo::{self, City, Hit};
 use crate::movement::{Escapement, hand_angles};
-use crate::settings::{MIN_OPACITY, Settings, WatchConfig, WatchSize};
+use crate::settings::{FRAME_RATES, MIN_OPACITY, Settings, WatchConfig, WatchSize};
 use crate::solar::{Daylight, Site};
 use crate::time::{Reading, SmoothClock};
 use crate::ui::face::{CaseMetal, Context, DialColor, FaceKind, Finish, Metal, WatchFace};
 use crate::ui::fonts;
+use crate::ui::passes;
 use crate::ui::theme::{Palette, ThemeKind};
 use crate::ui::traced;
 
@@ -282,6 +283,8 @@ pub struct App {
     /// Days since new moon, shared by every watch.
     moon_age: f64,
     last_frame: Instant,
+    /// The earliest the next frame may be drawn, under the frame-rate cap.
+    frame_due: Instant,
     zone_checked: Instant,
     local_tz: TimeZone,
     escapement: Escapement,
@@ -395,6 +398,7 @@ pub enum Message {
     /// Show every setting in the menu row, or only the gear.
     SetFullMenu(bool),
     SetHoverMenu(bool),
+    SetFrameRate(u32),
     SetWindingCrowns(bool),
     /// A dropdown in the menu row opened or closed.
     MenuDropdown(bool),
@@ -435,6 +439,7 @@ impl App {
             now,
             moon_age: complications::moon_age_days(now),
             last_frame: Instant::now(),
+            frame_due: Instant::now(),
             zone_checked: Instant::now(),
             home,
             local_tz,
@@ -648,6 +653,20 @@ impl App {
     }
 
     /// The ray-traced renderer is chosen, and can run.
+    /// The frame-rate cap: the nearest rate on offer to the saved one.
+    fn frame_rate(&self) -> u32 {
+        let saved = self.settings.frame_rate;
+        FRAME_RATES
+            .into_iter()
+            .min_by_key(|rate| rate.abs_diff(saved))
+            .unwrap_or(60)
+    }
+
+    /// The least time between two frames.
+    fn frame(&self) -> Duration {
+        Duration::from_secs(1) / self.frame_rate()
+    }
+
     fn ray_traced(&self) -> bool {
         self.gpu && self.settings.ray_traced
     }
@@ -751,6 +770,7 @@ impl App {
                 | Message::SetOpacity(_)
                 | Message::SetFullMenu(_)
                 | Message::SetHoverMenu(_)
+                | Message::SetFrameRate(_)
                 | Message::SetWindingCrowns(_)
         ) && matches!(
             self.toast.as_ref().and_then(|t| t.undo.as_ref()),
@@ -762,6 +782,15 @@ impl App {
             Message::Frame(at) => {
                 self.slide_menu(at, at.saturating_duration_since(self.last_frame));
                 self.last_frame = at;
+                // Keep to a steady timeline, so that the delay in waking
+                // for each frame does not add up; start afresh when late.
+                let frame = self.frame();
+                let due = self.frame_due + frame;
+                self.frame_due = if due > at {
+                    due.min(at + frame)
+                } else {
+                    at + frame
+                };
                 self.now = self.clock.now(at);
                 if at.saturating_duration_since(self.zone_checked) >= Duration::from_secs(60) {
                     self.zone_checked = at;
@@ -1289,6 +1318,10 @@ impl App {
                 self.hover = None;
                 self.persist();
             }
+            Message::SetFrameRate(rate) => {
+                self.settings.frame_rate = rate;
+                self.persist();
+            }
             Message::SetFullMenu(on) => {
                 self.settings.full_menu = on;
                 self.persist();
@@ -1389,9 +1422,12 @@ impl App {
         };
         let main = container(column![
             header,
-            scrollable(container(grid).padding(padding).center_x(Fill))
-                .id("watches")
-                .height(Fill),
+            scrollable(passes::grid(
+                self.ray_traced(),
+                container(grid).padding(padding).center_x(Fill)
+            ))
+            .id("watches")
+            .height(Fill),
         ])
         .width(Fill)
         .height(Fill)
@@ -1474,13 +1510,12 @@ impl App {
         .height(size);
         // Ray-traced, the case and the dial's ground lie beneath the canvas.
         match scene {
-            Some(scene) => stack![
+            Some(scene) => passes::face(
                 shader(scene).width(size).height(size),
                 face,
-                shader(scene.crystal()).width(size).height(size)
-            ]
-            .into(),
-            None => face.into(),
+                shader(scene.crystal()).width(size).height(size),
+            ),
+            None => passes::canvas(face),
         }
     }
 
@@ -1542,7 +1577,10 @@ impl App {
             },
             ..Default::default()
         });
-        column![face, caption].spacing(2).align_x(Center).into()
+        column![face, passes::only(passes::GROUND, caption)]
+            .spacing(2)
+            .align_x(Center)
+            .into()
     }
 
     fn card<'a>(&'a self, w: &'a Watch, index: usize, side: f32) -> Element<'a, Message> {
@@ -1557,7 +1595,7 @@ impl App {
             || self.added.is_some_and(|(id, _)| Some(id) == w.id);
         // The watch being carried is outlined where it will land.
         let base = container(base).padding(8).style(move |_| container::Style {
-            background: lifted.then(|| {
+            background: (lifted && passes::drawing(passes::GROUND)).then(|| {
                 Color {
                     a: 0.10,
                     ..p.accent
@@ -1566,7 +1604,11 @@ impl App {
             }),
             border: Border {
                 radius: 18.0.into(),
-                width: if lifted { 1.5 } else { 0.0 },
+                width: if lifted && passes::drawing(passes::GROUND) {
+                    1.5
+                } else {
+                    0.0
+                },
                 color: Color { a: 0.7, ..p.accent },
             },
             ..Default::default()
@@ -1614,43 +1656,28 @@ impl App {
         } else {
             space::horizontal().into()
         };
-        hover(area, top)
+        hover(area, passes::only(passes::OVER, top))
     }
 
     /// The tourbillon runs continuously, as does a reserve hand while its
-    /// watch is wound and a date disc snapping over at midnight. Ordinary hands settle about 30 ms into each 125 ms
-    /// beat, then the canvas can sleep.
+    /// watch is wound and a date disc snapping over at midnight. Ordinary
+    /// hands settle about 30 ms into each 125 ms beat, then the canvas can
+    /// sleep. No frame comes sooner than the frame-rate cap allows,
+    /// however fast the display refreshes.
     fn next_frame(&self) -> Instant {
         if self.editing.is_none() && self.menu_sliding() {
-            return self.last_frame;
+            return self.frame_due;
         }
         let mut visible = std::iter::once(&self.home)
             .chain(&self.watches)
             .enumerate()
             .filter(|(i, _)| self.editing.is_none_or(|index| index == *i))
             .map(|(_, w)| w);
-        if visible.clone().any(|w| w.face == FaceKind::Grande) {
-            return self.last_frame;
+        if visible.any(|w| w.face.animating(&w.reading)) {
+            return self.frame_due;
         }
-        if visible.any(|w| {
-            let r = &w.reading;
-            complications::date_snapping(r.hour, r.minute, r.seconds)
-                || match w.face {
-                    FaceKind::Aviateur => {
-                        complications::eight_day_winding(r.date, r.hour, r.minute, r.seconds)
-                    }
-                    FaceKind::Quantieme => {
-                        complications::daily_winding(r.hour, r.minute, r.seconds)
-                            || complications::outsize_date_stepping(
-                                r.date, r.hour, r.minute, r.seconds,
-                            )
-                    }
-                    _ => false,
-                }
-        }) {
-            return self.last_frame;
-        }
-        self.last_frame + self.escapement.rest_delay(self.home.reading.seconds)
+        let rest = self.escapement.rest_delay(self.home.reading.seconds);
+        (self.last_frame + rest).max(self.frame_due)
     }
 
     /// Everything a face needs to draw watch `w` now.
@@ -2430,6 +2457,46 @@ mod tests {
             ..h
         };
         assert!(!Hover::enter(Some(gone), None, at(16500)).shown(at(16500)));
+    }
+
+    /// A tourbillon in view is drawn no faster than the cap, even where
+    /// the display would take a frame more often.
+    #[test]
+    fn frames_keep_to_the_cap() {
+        use super::{Duration, Instant, Message};
+        let mut app = super::snapshots::scene();
+        assert_eq!(app.frame(), Duration::from_secs(1) / 60);
+        let frame = app.frame();
+        let t0 = Instant::now() + Duration::from_secs(1);
+        let _ = app.update(Message::Frame(t0));
+        assert_eq!(app.next_frame(), t0 + frame);
+        // A frame that wakes a little late does not put off the next.
+        let _ = app.update(Message::Frame(t0 + frame + Duration::from_millis(2)));
+        assert_eq!(app.next_frame(), t0 + 2 * frame);
+        // After a stall the timeline starts afresh.
+        let late = t0 + Duration::from_secs(3);
+        let _ = app.update(Message::Frame(late));
+        assert_eq!(app.next_frame(), late + frame);
+        // The cap is the user's to set; a stray saved value snaps to one.
+        let _ = app.update(Message::SetFrameRate(30));
+        let at = late + Duration::from_secs(1);
+        let _ = app.update(Message::Frame(at));
+        assert_eq!(app.next_frame(), at + Duration::from_secs(1) / 30);
+        // Without a tourbillon the canvas sleeps from beat to beat, and
+        // a hand settling after its beat is held to the cap as well.
+        app.watches.retain(|w| w.face != super::FaceKind::Grande);
+        let mut rest = |seconds| {
+            app.home.reading.hour = 12;
+            app.home.reading.seconds = seconds;
+            for w in &mut app.watches {
+                w.reading = app.home.reading.clone();
+            }
+            app.next_frame()
+        };
+        assert_eq!(rest(30.05), at + Duration::from_millis(75));
+        assert_eq!(rest(30.01), at + Duration::from_secs(1) / 30);
+        app.settings.frame_rate = 100;
+        assert_eq!(app.frame_rate(), 120);
     }
 
     /// Hovering back over the slot it came from undoes the move.

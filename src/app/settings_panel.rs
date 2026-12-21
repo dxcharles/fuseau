@@ -172,6 +172,23 @@ impl App {
                 ));
             }
         }
+        // Three stops. Fewer frames cost less CPU and battery.
+        let rate = self.frame_rate();
+        let stop = FRAME_RATES.iter().position(|r| *r == rate).unwrap_or(1) as u8;
+        content = content.push(
+            row![
+                column![
+                    text("Frame rate cap").size(13).color(p.label),
+                    text(format!("{rate} fps")).size(12).color(p.muted)
+                ],
+                space::horizontal(),
+                slider(0..=2, stop, |stop: u8| {
+                    Message::SetFrameRate(FRAME_RATES[usize::from(stop.min(2))])
+                })
+                .width(164)
+            ]
+            .align_y(Center),
+        );
         let content = content
             .push(setting(
                 p,

@@ -60,6 +60,11 @@ impl Default for Escapement {
 }
 
 impl Escapement {
+    /// Which beat the seconds hand is on, counted from the top of the minute.
+    pub fn beat(&self, seconds: f64) -> f64 {
+        (seconds * self.rate.beats_per_second() - self.phase).floor()
+    }
+
     pub fn rest_delay(&self, seconds: f64) -> std::time::Duration {
         let rate = self.rate.beats_per_second();
         let phase = (seconds * rate - self.phase).rem_euclid(1.0);

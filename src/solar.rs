@@ -78,7 +78,7 @@ pub fn equation_minutes(now: Timestamp) -> f32 {
 
 /// Ranges and event times use wall-clock minutes on a 24-hour dial.
 /// Day length measures actual elapsed time, including on a DST change.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Daylight {
     pub spans: Vec<Range<f32>>,
     pub sunrise: Option<u16>,

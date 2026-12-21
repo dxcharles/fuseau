@@ -6,7 +6,7 @@ use std::path::Path;
 
 mod performance;
 
-fn scene() -> App {
+pub(super) fn scene() -> App {
     let cities = [
         ("Seattle", "America/Los_Angeles", FaceKind::Email),
         ("Paris", "Europe/Paris", FaceKind::Guilloche),
@@ -210,7 +210,9 @@ fn one_tick_per_redraw_then_sleep_between_beats() {
     let _ = app.update(messages.pop().unwrap());
     let (messages, request) = redraw(&app, at);
     assert!(messages.is_empty());
-    assert_eq!(request, RedrawRequest::NextFrame);
+    // The tourbillon in the scene is paced, not drawn at every refresh.
+    assert!(app.frame_due > at);
+    assert_eq!(request, RedrawRequest::At(app.frame_due));
     app.watches.clear();
     app.home.reading.seconds = 0.05;
     let (messages, request) = redraw(&app, at);

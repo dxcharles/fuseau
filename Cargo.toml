@@ -1,6 +1,6 @@
 [package]
 name = "fuseau"
-version = "0.1.41"
+version = "0.1.42"
 edition = "2024"
 description = "A world clock with fine mechanical watch faces"
 license = "MIT OR Apache-2.0"
@@ -9,7 +9,8 @@ license = "MIT OR Apache-2.0"
 directories = "6.0.0"
 # Read reflected light for moving steel parts from our RGBA16F room maps.
 half = "2.7"
-iced = { version = "0.14", features = ["canvas"] }
+# "advanced" is for the widget that shares layers between watches (ui/passes.rs).
+iced = { version = "0.14", features = ["advanced", "canvas"] }
 # System tzdb on macOS/Linux, bundled copy everywhere as a fallback.
 jiff = { version = "1", features = ["tzdb-bundle-always"] }
 ron = "0.12.3"

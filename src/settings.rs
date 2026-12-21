@@ -122,6 +122,17 @@ pub struct Settings {
     /// Show quick styling controls over a watch after the pointer rests.
     #[serde(default)]
     pub hover_menu: bool,
+    /// The most frames drawn in a second: one of `FRAME_RATES`.
+    #[serde(default = "default_frame_rate")]
+    pub frame_rate: u32,
+}
+
+/// The frame-rate caps on offer. Fewer frames cost less CPU and battery;
+/// more show the tourbillon and each beat's recoil more smoothly.
+pub const FRAME_RATES: [u32; 3] = [30, 60, 120];
+
+fn default_frame_rate() -> u32 {
+    60
 }
 
 fn version() -> u32 {
@@ -258,6 +269,7 @@ impl Settings {
             auto_hide: false,
             full_menu: false,
             hover_menu: false,
+            frame_rate: default_frame_rate(),
         }
     }
 

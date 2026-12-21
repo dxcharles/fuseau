@@ -13,6 +13,7 @@ mod guilloche;
 mod nuit;
 mod octogone;
 mod opaline;
+pub mod passes;
 mod plongeur;
 mod quantieme;
 pub mod theme;
