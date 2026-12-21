@@ -8,6 +8,25 @@ use serde::{Deserialize, Serialize};
 
 use crate::geo::{self, City};
 
+/// Keep the system frame available even on desktops that support integration.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TitleBar {
+    #[default]
+    Automatic,
+    Integrated,
+    System,
+}
+
+impl std::fmt::Display for TitleBar {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Automatic => "Automatic",
+            Self::Integrated => "Integrated",
+            Self::System => "System",
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WatchConfig {
     pub id: u64,
@@ -116,6 +135,8 @@ pub struct Settings {
     /// Hide the menu row until the pointer is at the top edge.
     #[serde(default)]
     pub auto_hide: bool,
+    #[serde(default)]
+    pub title_bar: TitleBar,
     /// Keep the settings for every watch and the window in the menu row.
     #[serde(default)]
     pub full_menu: bool,
@@ -267,6 +288,7 @@ impl Settings {
             room: default_room(),
             lighting_softness: default_lighting_softness(),
             auto_hide: false,
+            title_bar: TitleBar::default(),
             full_menu: false,
             hover_menu: false,
             frame_rate: default_frame_rate(),
@@ -392,6 +414,19 @@ mod tests {
         let text = ron::ser::to_string_pretty(&s, Default::default()).unwrap();
         let back: Settings = ron::from_str(&text).unwrap();
         assert_eq!(s, back);
+    }
+
+    #[test]
+    fn title_bar_preference_defaults_resets_and_restores() {
+        let mut old: Settings = ron::from_str("()").unwrap();
+        assert_eq!(old.title_bar, TitleBar::Automatic);
+        old.title_bar = TitleBar::System;
+        let mut restored: Settings = ron::from_str(&ron::to_string(&old).unwrap()).unwrap();
+        assert_eq!(restored.title_bar, TitleBar::System);
+        restored.reset_shared();
+        assert_eq!(restored.title_bar, TitleBar::Automatic);
+        restored.replace_shared(old);
+        assert_eq!(restored.title_bar, TitleBar::System);
     }
 
     #[test]

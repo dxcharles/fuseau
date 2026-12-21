@@ -5,6 +5,7 @@ use iced_runtime::UserInterface;
 use std::path::Path;
 
 mod performance;
+mod title_bar_tests;
 
 pub(super) fn scene() -> App {
     let cities = [
@@ -67,6 +68,10 @@ fn load_fonts() {
 }
 
 fn render(app: &App, width: u32, height: u32) -> tiny_skia::Pixmap {
+    render_on(app, width, height, app.palette().background)
+}
+
+fn render_on(app: &App, width: u32, height: u32, background: Color) -> tiny_skia::Pixmap {
     let mut renderer = renderer();
     let mut ui = UserInterface::build(
         app.view(),
@@ -80,11 +85,7 @@ fn render(app: &App, width: u32, height: u32) -> tiny_skia::Pixmap {
         &Default::default(),
         mouse::Cursor::Unavailable,
     );
-    let pixels = renderer.screenshot(
-        iced::Size::new(width, height),
-        1.0,
-        app.palette().background,
-    );
+    let pixels = renderer.screenshot(iced::Size::new(width, height), 1.0, background);
     tiny_skia::Pixmap::from_vec(pixels, tiny_skia::IntSize::from_wh(width, height).unwrap())
         .unwrap()
 }

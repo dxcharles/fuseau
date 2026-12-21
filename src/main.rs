@@ -19,8 +19,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .title(App::title)
         .theme(App::theme)
         .subscription(App::subscription)
-        // The window itself is clear: `App::view` paints the background, at
-        // the opacity the user chose, so the desktop can show through it.
+        // App::view paints a solid header above the adjustable watch grid.
         .style(|_, theme| iced::theme::Style {
             background_color: iced::Color::TRANSPARENT,
             text_color: theme.palette().text,
@@ -52,8 +51,8 @@ fn platform_specific() -> iced::window::settings::PlatformSpecific {
 }
 
 /// On macOS the window's own background runs up behind a clear title bar,
-/// leaving only the three window buttons: `App::view` keeps a strip free
-/// for them. The app's name is already in its menu row.
+/// leaving the three native buttons in place. The integrated menu reserves
+/// their measured bounds. The system layout keeps a separate strip free.
 #[cfg(target_os = "macos")]
 fn platform_specific() -> iced::window::settings::PlatformSpecific {
     iced::window::settings::PlatformSpecific {

@@ -77,7 +77,11 @@ impl App {
             .width(190)
     }
 
-    pub(super) fn settings_view(&self, bounds: iced::Size) -> Element<'_, Message> {
+    pub(super) fn settings_view(
+        &self,
+        bounds: iced::Size,
+        bar: Option<title_bar::Layout>,
+    ) -> Element<'_, Message> {
         let p = self.palette();
         let mut content = column![
             heading(p, "All watches"),
@@ -205,7 +209,47 @@ impl App {
                 "Auto-hide menu",
                 switch(self.settings.auto_hide, Message::SetAutoHide),
             ));
-        let content = if self.settings.full_menu && bounds.width < menu_bar::FULL {
+        let modes: &'static [_] = if cfg!(target_os = "macos") {
+            &[TitleBar::Automatic, TitleBar::Integrated, TitleBar::System]
+        } else {
+            &[TitleBar::Automatic, TitleBar::System]
+        };
+        let status = if self.force_system {
+            "System title bar forced at startup."
+        } else if self.settings.title_bar != self.startup_bar {
+            if self.read_only {
+                "Settings are read-only. The title bar won't change."
+            } else if bar.is_some() {
+                "Integrated now. Restart Fuseau to apply."
+            } else {
+                "System now. Restart Fuseau to apply."
+            }
+        } else if bar.is_some() {
+            "Using the integrated title bar."
+        } else if self.startup_bar == TitleBar::Integrated {
+            "Using the system title bar on this desktop."
+        } else if cfg!(windows) && self.startup_bar == TitleBar::Automatic && !self.see_through {
+            "System title bar. Integration needs GPU transparency."
+        } else {
+            "Using the system title bar."
+        };
+        let content = content
+            .push(setting(
+                p,
+                "Title bar",
+                styled_pick_list(
+                    p,
+                    modes,
+                    Some(self.settings.title_bar),
+                    Message::SetTitleBar,
+                    Look::Panel,
+                )
+                .width(164),
+            ))
+            .push(text(status).size(12).color(p.muted));
+        let content = if self.settings.full_menu
+            && bar.map_or(bounds.width < menu_bar::FULL, |bar| !bar.expanded)
+        {
             content.push(
                 text("Widen the window to show the controls in the menu.")
                     .size(12)
@@ -227,6 +271,7 @@ impl App {
             .align_y(Center),
         );
         let panel = container(scrollable(container(content).padding([18, 22])))
+            .clip(true)
             .width(388)
             .style(move |_| container::Style {
                 background: Some(p.panel.into()),
@@ -249,8 +294,11 @@ impl App {
                     .height(Fill)
                     .align_x(Right)
                     .padding(iced::Padding {
-                        top: 70.0,
-                        right: if bounds.width < 450. { 12. } else { 36. },
+                        top: bar.map_or(70., |bar| bar.total() + 4.),
+                        right: bar.map_or_else(
+                            || if bounds.width < 450. { 12. } else { 36. },
+                            |bar| bar.panel_right(),
+                        ),
                         bottom: 16.0,
                         left: 16.0,
                     }),
@@ -307,7 +355,12 @@ fn setting<'a>(
     .into()
 }
 
-pub(super) fn gear_button<'a>(p: Palette, hint: &'a str, open: bool) -> Element<'a, Message> {
+pub(super) fn gear_button<'a>(
+    p: Palette,
+    hint: &'a str,
+    open: bool,
+    focused: bool,
+) -> Element<'a, Message> {
     let gear = button(canvas(Gear(p.label)).width(20).height(20))
         .on_press(Message::ToggleSettings)
         .padding(8)
@@ -325,7 +378,8 @@ pub(super) fn gear_button<'a>(p: Palette, hint: &'a str, open: bool) -> Element<
             ),
             border: Border {
                 radius: 18.0.into(),
-                ..Border::default()
+                width: if focused { 2. } else { 0. },
+                color: p.label,
             },
             ..button::Style::default()
         });

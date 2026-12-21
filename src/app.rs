@@ -16,7 +16,7 @@ use jiff::tz::TimeZone;
 use crate::complications::{self, Calendar};
 use crate::geo::{self, City, Hit};
 use crate::movement::{Escapement, hand_angles};
-use crate::settings::{FRAME_RATES, MIN_OPACITY, Settings, WatchConfig, WatchSize};
+use crate::settings::{FRAME_RATES, MIN_OPACITY, Settings, TitleBar, WatchConfig, WatchSize};
 use crate::solar::{Daylight, Site};
 use crate::time::{Reading, SmoothClock};
 use crate::ui::face::{CaseMetal, Context, DialColor, FaceKind, Finish, Metal, WatchFace};
@@ -30,6 +30,7 @@ use case_picker::{CasePicker, CaseTarget, Part, case_swatches, with_custom};
 mod editor;
 mod menu_bar;
 mod settings_panel;
+pub(crate) mod title_bar;
 
 const TOAST_DURATION: Duration = Duration::from_secs(8);
 /// How long the pointer rests on a watch before its controls appear, so
@@ -283,9 +284,12 @@ pub struct App {
     /// Days since new moon, shared by every watch.
     moon_age: f64,
     last_frame: Instant,
-    /// Height kept free at the top for window buttons drawn over the
-    /// content, as on macOS. Zero where the system draws its own title bar.
-    title_inset: f32,
+    window: Option<window::Id>,
+    title: title_bar::Frame,
+    /// Keyboard focus within the integrated row, independent of pointer hover.
+    title_focus: Option<title_bar::Action>,
+    startup_bar: TitleBar,
+    force_system: bool,
     /// The earliest the next frame may be drawn, under the frame-rate cap.
     frame_due: Instant,
     zone_checked: Instant,
@@ -372,6 +376,8 @@ pub enum Message {
     SetSize(WatchSize),
     /// The window has opened: find out whether it can be see-through.
     WindowOpened(window::Id),
+    #[cfg(target_os = "macos")]
+    WindowMetrics(window::Id),
     SeeThrough(bool),
     /// Background opacity while the slider is dragged…
     SetOpacity(f32),
@@ -400,6 +406,10 @@ pub enum Message {
     SetAutoHide(bool),
     /// Show every setting in the menu row, or only the gear.
     SetFullMenu(bool),
+    SetTitleBar(TitleBar),
+    MoveWindow(window::Id),
+    FocusTitle(bool),
+    ActivateTitle,
     SetHoverMenu(bool),
     SetFrameRate(u32),
     SetWindingCrowns(bool),
@@ -425,11 +435,7 @@ impl App {
                 (Settings::first_run(), true)
             }
         };
-        let mut app = Self::from_settings(clock, now, local_tz, settings, read_only);
-        if cfg!(target_os = "macos") {
-            app.title_inset = 28.0;
-        }
-        app
+        Self::from_settings(clock, now, local_tz, settings, read_only)
     }
 
     fn from_settings(
@@ -446,7 +452,12 @@ impl App {
             now,
             moon_age: complications::moon_age_days(now),
             last_frame: Instant::now(),
-            title_inset: 0.0,
+            window: None,
+            title: title_bar::Frame::default(),
+            title_focus: None,
+            startup_bar: settings.title_bar,
+            force_system: std::env::var_os("FUSEAU_SYSTEM_TITLEBAR").as_deref()
+                == Some(std::ffi::OsStr::new("1")),
             frame_due: Instant::now(),
             zone_checked: Instant::now(),
             home,
@@ -646,7 +657,7 @@ impl App {
         ThemeKind::from_id(&settings.theme).unwrap_or(ThemeKind::Graphite)
     }
 
-    /// How solid the window background is, MIN_OPACITY..=1. Always solid
+    /// How solid the watch grid background is, MIN_OPACITY..=1. Always solid
     /// where the renderer can't show what is behind the window: there a
     /// translucent background would only come out darker.
     fn opacity(&self) -> f32 {
@@ -735,6 +746,22 @@ impl App {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        #[cfg(windows)]
+        let before = self.theme.palette().background;
+        if self.title_focus.is_some() {
+            match message {
+                Message::Done | Message::ActivateTitle => {
+                    if let Some(action) = self.title_focus.take() {
+                        return self.update(match action {
+                            title_bar::Action::Add => Message::OpenSearch(SearchMode::Add),
+                            title_bar::Action::Settings => Message::ToggleSettings,
+                        });
+                    }
+                }
+                Message::Frame(_) | Message::Pointer(_) | Message::FocusTitle(_) => {}
+                _ => self.title_focus = None,
+            }
+        }
         // Keep application shortcuts (especially arrow keys in the hex field)
         // from changing the watch underneath the dialog.
         if self.case_picker.is_some() {
@@ -777,6 +804,7 @@ impl App {
                 | Message::SetRayTraced(_)
                 | Message::SetOpacity(_)
                 | Message::SetFullMenu(_)
+                | Message::SetTitleBar(_)
                 | Message::SetHoverMenu(_)
                 | Message::SetFrameRate(_)
                 | Message::SetWindingCrowns(_)
@@ -1194,12 +1222,31 @@ impl App {
                 self.settings.size = size;
                 self.persist();
             }
+            #[cfg(target_os = "macos")]
+            Message::WindowMetrics(id) => {
+                if self.integrate() && self.window == Some(id) {
+                    let frame = self.title.clone();
+                    return window::run(id, move |w| title_bar::macos::measure(w, &frame))
+                        .discard();
+                }
+            }
             Message::WindowOpened(id) => {
-                return window::run(id, |window| {
+                self.window = Some(id);
+                #[cfg(any(windows, target_os = "macos"))]
+                let (frame, integrate) = (self.title.clone(), self.integrate());
+                #[cfg(windows)]
+                let palette = self.palette();
+                return window::run(id, move |window| {
                     let yes = crate::transparency::supported(window);
                     #[cfg(windows)]
                     if crate::transparency::gpu() {
-                        crate::transparency::windows::install(window, yes);
+                        crate::transparency::windows::install(
+                            window, yes, frame, integrate, palette,
+                        );
+                    }
+                    #[cfg(target_os = "macos")]
+                    if integrate {
+                        title_bar::macos::measure(window, &frame);
                     }
                     yes
                 })
@@ -1334,12 +1381,45 @@ impl App {
                 self.settings.full_menu = on;
                 self.persist();
             }
+            Message::SetTitleBar(mode) => {
+                self.settings.title_bar = mode;
+                self.persist();
+            }
+            Message::MoveWindow(id) => return window::drag(id),
+            Message::FocusTitle(backward) => {
+                if self.title.lock().unwrap().insets.is_some()
+                    && self.editing.is_none()
+                    && self.search.is_none()
+                    && !self.settings_open
+                    && self.case_picker.is_none()
+                    && self.drag.is_none()
+                {
+                    use title_bar::Action::{Add, Settings};
+                    self.title_focus = Some(match self.title_focus {
+                        Some(Add) => Settings,
+                        Some(Settings) => Add,
+                        None if backward => Settings,
+                        None => Add,
+                    });
+                    self.reveal.show();
+                }
+            }
+            Message::ActivateTitle => {}
             Message::MenuDropdown(open) => self.reveal.dropdown(open, self.last_frame),
             Message::PointerDown => self.reveal.pressed(true),
-            Message::Pointer(y) => self
-                .reveal
-                .pointer(y, self.settings.full_menu, self.last_frame),
+            Message::Pointer(y) => self.menu_pointer(y),
             Message::DismissToast => self.toast = None,
+        }
+        #[cfg(windows)]
+        if let Some(id) = self.window
+            && self.theme.palette().background != before
+            && self.title.lock().unwrap().insets.is_some()
+        {
+            let palette = self.palette();
+            return window::run(id, move |window| {
+                crate::transparency::windows::theme(window, palette)
+            })
+            .discard();
         }
         Task::none()
     }
@@ -1395,29 +1475,38 @@ impl App {
         ])
     }
 
+    #[cfg(any(windows, target_os = "macos"))]
+    fn integrate(&self) -> bool {
+        !self.force_system
+            && match self.startup_bar {
+                TitleBar::System => false,
+                TitleBar::Automatic => cfg!(windows),
+                TitleBar::Integrated => true,
+            }
+    }
+
     pub fn view(&self) -> Element<'_, Message> {
         let content = iced::widget::responsive(|bounds| self.layout(bounds));
-        if self.title_inset == 0.0 {
+        if !cfg!(target_os = "macos")
+            || self.window.is_none()
+            || self.title.lock().unwrap().insets.is_some()
+        {
             return content.into();
         }
-        // The title bar is the window's own background, at its opacity.
-        let background = Color {
-            a: self.opacity(),
-            ..self.palette().background
-        };
+        let background = self.palette().background;
         let title_bar = container(space())
             .width(Fill)
-            .height(self.title_inset)
-            .style(move |_| container::Style {
-                background: Some(background.into()),
-                ..Default::default()
-            });
+            .height(28.)
+            .style(move |_| container::background(background));
         column![title_bar, content].into()
     }
 
     fn layout<'a>(&'a self, bounds: iced::Size) -> Element<'a, Message> {
         let p = self.palette();
-        let opacity = self.opacity();
+        let grid_background = Color {
+            a: self.opacity(),
+            ..p.background
+        };
         // Reserve the grid padding, card padding and scrollbar before
         // handing the canvas and the shader the same square.
         let side = self
@@ -1433,10 +1522,62 @@ impl App {
 
         // A row that hides itself floats over the watches instead, so they
         // stay put as it comes and goes.
-        let (header, top) = if self.settings.auto_hide {
-            (space().into(), 20.0)
+        let (bar, safe) = {
+            let mut state = self.title.lock().unwrap();
+            let layout = state.insets.map(|safe| {
+                title_bar::Layout::new(
+                    bounds.width,
+                    safe,
+                    self.settings.auto_hide,
+                    self.settings.full_menu,
+                    self.see_through,
+                )
+            });
+            if state.layout != layout {
+                state.layout = layout;
+            }
+            state.menu_height = self.legacy_height(bounds.width);
+            (layout, state.insets.unwrap_or_default())
+        };
+        let modal = self.editing.is_some() || self.search.is_some() || self.case_picker.is_some();
+        // Match the native caption all the way to the bottom of the menu.
+        // DWM draws its buttons under the GPU surface, so leave their area clear.
+        let solid = move |_: &Theme| container::background(p.background);
+        let caption_height = if self.gpu && safe.right > 0. {
+            safe.height
         } else {
-            (self.menu_row(self.plate(), bounds.width), 4.0)
+            0.
+        };
+        let (header, top, menu) = if let Some(bar) = bar {
+            let reserved = if self.settings.auto_hide {
+                bar.primary
+            } else {
+                bar.total()
+            };
+            let controls = self.integrated_menu(bar, modal);
+            if !self.settings.auto_hide && caption_height == 0. {
+                // A stationary toolbar can share the grid's parent layer.
+                // Avoid compositing an overlay on every software frame.
+                (
+                    container(controls).height(reserved).style(solid).into(),
+                    4.,
+                    space().into(),
+                )
+            } else {
+                (
+                    container(space())
+                        .width(Fill)
+                        .height(reserved - caption_height)
+                        .style(solid)
+                        .into(),
+                    4.,
+                    controls,
+                )
+            }
+        } else if self.settings.auto_hide {
+            (space().into(), 20.0, self.floating_menu(bounds.width))
+        } else {
+            (self.menu_row(bounds.width), 4.0, space().into())
         };
         let padding = iced::Padding {
             top,
@@ -1444,46 +1585,60 @@ impl App {
             bottom: 4.0,
             left: 28.0,
         };
-        let main = container(column![
-            header,
-            scrollable(passes::grid(
-                self.ray_traced(),
-                container(grid).padding(padding).center_x(Fill)
-            ))
-            .id("watches")
-            .height(Fill),
-        ])
-        .width(Fill)
-        .height(Fill)
-        .style(move |_| container::Style {
-            background: Some(
-                Color {
-                    a: opacity,
-                    ..p.background
-                }
-                .into(),
-            ),
-            ..Default::default()
-        });
+        let watches = scrollable(passes::grid(
+            self.ray_traced(),
+            container(grid).padding(padding).center_x(Fill),
+        ))
+        .id("watches")
+        .height(Fill);
+        let body = container(watches)
+            .width(Fill)
+            .height(Fill)
+            .style(move |_| container::background(grid_background));
+        let main = column![header, body].width(Fill).height(Fill);
+        let main: Element<'a, Message> = if caption_height > 0. {
+            column![
+                container(space())
+                    .width((bounds.width - safe.right).max(0.))
+                    .height(caption_height)
+                    .style(solid),
+                main
+            ]
+            .width(Fill)
+            .height(Fill)
+            .into()
+        } else {
+            main.into()
+        };
 
         // Every layer keeps its place in the stack, if only as an empty one:
         // iced tells them apart by position, and the search box would lose
         // the keyboard if a toast below it ran out.
-        let toast = self.toast.as_ref().map(|t| self.toast_view(t, bounds));
-        let settings = self.settings_open.then(|| self.settings_view(bounds));
-        let search = self.search.as_ref().map(|s| self.search_view(s, bounds));
-        let layer = |l: Option<Element<'a, Message>>| l.unwrap_or_else(|| space().into());
+        let inset = bar.map_or(0., |bar| bar.primary);
+        let usable = iced::Size::new(bounds.width, (bounds.height - inset).max(1.));
+        let toast = self.toast.as_ref().map(|t| self.toast_view(t, usable));
+        let settings = self.settings_open.then(|| self.settings_view(bounds, bar));
+        let search = self.search.as_ref().map(|s| self.search_view(s, usable));
+        let layer = |l: Option<Element<'a, Message>>| match l {
+            Some(content) if inset > 0. => container(content)
+                .width(Fill)
+                .height(Fill)
+                .padding(iced::Padding::default().top(inset))
+                .into(),
+            Some(content) => content,
+            None => space().into(),
+        };
         stack![
             main,
-            self.floating_menu(bounds.width),
-            layer(self.editing.map(|index| self.editor_view(index, bounds))),
-            layer(settings),
+            menu,
+            layer(self.editing.map(|index| self.editor_view(index, usable))),
+            settings.unwrap_or_else(|| space().into()),
             layer(toast),
             layer(search),
             layer(
                 self.case_picker
                     .as_ref()
-                    .map(|picker| self.case_dialog(picker, bounds))
+                    .map(|picker| self.case_dialog(picker, usable))
             ),
         ]
         .into()
@@ -1953,6 +2108,10 @@ fn day_word(delta: i32) -> &'static str {
 /// Listen for Escape even in a focused input. Let inputs handle Enter first.
 fn on_event(event: Event, status: event::Status, _window: window::Id) -> Option<Message> {
     match event {
+        #[cfg(target_os = "macos")]
+        Event::Window(
+            window::Event::Resized(_) | window::Event::Rescaled(_) | window::Event::Focused,
+        ) => return Some(Message::WindowMetrics(_window)),
         Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
         | Event::Touch(iced::touch::Event::FingerLifted { .. }) => return Some(Message::DragEnd),
         Event::Touch(iced::touch::Event::FingerLost { .. })
@@ -1969,6 +2128,19 @@ fn on_event(event: Event, status: event::Status, _window: window::Id) -> Option<
         return None;
     };
     match key.as_ref() {
+        Key::Named(Named::Tab | Named::F6)
+            if status == event::Status::Ignored
+                && !modifiers.command()
+                && !modifiers.alt()
+                && !repeat =>
+        {
+            Some(Message::FocusTitle(modifiers.shift()))
+        }
+        Key::Named(Named::Space)
+            if status == event::Status::Ignored && modifiers.is_empty() && !repeat =>
+        {
+            Some(Message::ActivateTitle)
+        }
         Key::Character("e") if modifiers.command() => Some(Message::EditCurrent),
         Key::Named(Named::ArrowLeft) => Some(Message::StepEditor(-1)),
         Key::Named(Named::ArrowRight) => Some(Message::StepEditor(1)),
@@ -1995,7 +2167,12 @@ fn pill<'a>(p: Palette, label: &'a str, hint: &'a str, on_press: Message) -> Ele
     )
     .on_press(on_press)
     .padding([8, 16])
-    .style(move |_, status| button::Style {
+    .style(move |_, status| pill_style(p, status))
+    .into()
+}
+
+fn pill_style(p: Palette, status: button::Status) -> button::Style {
+    button::Style {
         background: Some(
             Color {
                 a: if matches!(status, button::Status::Hovered) {
@@ -2014,8 +2191,7 @@ fn pill<'a>(p: Palette, label: &'a str, hint: &'a str, on_press: Message) -> Ele
             color: Color { a: 0.6, ..p.accent },
         },
         ..button::Style::default()
-    })
-    .into()
+    }
 }
 
 /// Small translucent control.

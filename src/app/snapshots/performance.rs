@@ -23,6 +23,9 @@ fn draw_grid(app: &App, r: &mut Renderer, viewport: &Viewport, cache: &mut Cache
 }
 
 fn measure(label: &str, scale: u32, mut app: App, mut draw: impl FnMut(&App)) {
+    if std::env::var_os("FUSEAU_BENCH_TITLEBAR").is_some() {
+        app.title.lock().unwrap().insets = Some(title_bar_tests::WINDOWS);
+    }
     let mut samples = Vec::new();
     for n in 0..=40 {
         let start = Instant::now();

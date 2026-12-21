@@ -228,11 +228,11 @@ impl App {
         let p = self.palette();
         let watch = self.picker_watch(picker.target);
         let wide = size.width >= 660.;
-        let compact = size.height < 560. && !wide;
+        let compact = size.height < if wide { 390. } else { 560. };
         let side = if wide {
             (size.width - 400.).min(size.height - 76.).min(410.)
         } else {
-            (size.height - if compact { 252. } else { 348. }).clamp(94., 270.)
+            (size.height - if compact { 252. } else { 348. }).clamp(50., 270.)
         };
         let preview = self.face_view(watch, side, false, Some(picker));
         let valid = picker.valid().is_some();
@@ -340,6 +340,10 @@ impl App {
         });
         let body: Element<'a, Message> = if wide {
             row![preview, controls].spacing(24).align_y(Center).into()
+        } else if size.height < 302. {
+            // On a tall system caption, keep the actions in view even when
+            // the live swatch is the only preview that fits.
+            controls.into()
         } else {
             column![preview, controls].spacing(8).align_x(Center).into()
         };

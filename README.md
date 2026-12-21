@@ -90,9 +90,19 @@ The first build downloads dependencies. City search and timekeeping run offline.
 - Under **Window**, turn on **Winding crowns** to show a crown at three o’clock on all eleven watches. This is off by default. Round cases scale down to fit the crown inside each tile. Octogone’s hexagonal crown fits against the flat side of the case without changing the dial size.
 - Increase **Case roughness** to go from polished to matte. **Dial softness** simulates light scattering beneath the surface. All eleven watches have a simulated sapphire crystal with a subtle blue-violet edge. With GPU rendering, turn on **Ray-traced lighting** and use **Environment** to choose the studio or one of five photographed rooms. The room appears in the case and crystal and lights the engraved Grande dial, its cage and the open-tipped hands on Grande, Émail and Guilloché. Software rendering uses fixed studio lighting.
 - Under **Environment**, drag **Soften lighting** to broaden reflections and soften shadows across the collection. The default is **50%**. At 0% each room keeps its own lighting, including Cyclorama’s diffused strip light. The slider updates live and saves one value for all rooms when you release it. Each watch keeps its own finish. [Compare Émail in Cyclorama at 0%, 50% and 100%](docs/soften-lighting.png).
-- Choose from three sizes and six themes. Opacity is available on supported renderers. **Full menu bar** puts the shared controls along the top of windows at least 1320 pixels wide, with the roughness, softness and opacity sliders on a second line until there is room for one. You can always find them under the gear.
+- Choose from three sizes and six themes. On supported renderers, **Opacity** adjusts the watch grid background. The title and every visible menu row stay at 100% opacity in the selected theme. **Full menu bar** adds the shared controls when they fit. In an integrated window they occupy their own row. In the system layout they appear from 1320 logical pixels wide, with sliders on a second line until there is room for one. All controls remain available under the gear.
 - Drag **Frame rate cap** to 30, 60 or 120 fps. The default is **60**. A lower cap uses less CPU and battery. A higher one shows the tourbillon and each beat's recoil more smoothly, up to the display's refresh rate.
-- Turn on **Auto-hide menu** in the settings to leave only the watches. Move the pointer to the top edge of the window to bring the menu back.
+- Turn on **Auto-hide menu** to hide the app controls. Move the pointer to the top edge to bring them back. In the integrated layout, the Fuseau name and window buttons stay visible. Drag the name to move the window.
+
+### Window title bar
+
+Open **Settings → Window → Title bar** and restart Fuseau after changing the selection. **Automatic** combines the Fuseau name, Add city and Settings into [one header on supported Windows desktops](docs/windows-title-bar.png). Drag the name or the empty space to move the window. At narrow widths, **+** opens city search. Tab or F6 moves focus between the two app actions. Enter or Space activates the focused action. Escape clears focus.
+
+- **Windows** uses the integrated layout with a transparent GPU surface and available native caption controls. Opacity can remain at 100%. DirectX 12, software rendering and high contrast keep the system frame.
+- **macOS** keeps a separate, theme-colored title strip by default. Select **Integrated** to try placing the toolbar alongside the native traffic lights. Full screen, increased contrast and unavailable button measurements retain the separate strip.
+- **Linux** retains the desktop frame on both X11 and Wayland.
+
+Choose **System** to restore the separate title area. If you cannot reach Settings, launch once with `FUSEAU_SYSTEM_TITLEBAR=1` to force the system layout without overwriting your preference.
 
 ## The collection
 

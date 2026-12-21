@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fuseau · Title bar study</title>
+<style>
+@font-face {
+  font-family: Cormorant;
+  src: url("../assets/fonts/CormorantGaramond-MediumItalic.ttf") format("truetype");
+  font-style: italic;
+  font-weight: 500;
+  font-display: swap;
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body {
+  margin: 0;
+  background: #f7f6f2;
+  color: #212825;
+  font: 15px/1.45 system-ui, sans-serif;
+  accent-color: #235a4e;
+}
+main { max-width: 1540px; margin: auto; padding: clamp(16px, 3vw, 44px) }
+header, .controls, .metrics, .toggles, .range { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 22px }
+header { justify-content: space-between; border-bottom: 1px solid #d2d5cd; padding-bottom: 18px }
+h1 { font-size: clamp(22px, 2.5vw, 32px); font-weight: 500; margin: 0; letter-spacing: -.03em }
+.name { font: italic 500 1.5em/1 Cormorant, Georgia, serif; margin-right: .48em }
+a { color: #235a4e; text-underline-offset: 4px }
+.controls { margin: 20px 0 14px }
+fieldset { display: flex; border: 0; padding: 3px; margin: 0; border-radius: 9px; background: #e6e8e2 }
+fieldset label { display: flex; cursor: pointer; position: relative }
+fieldset input { position: absolute; opacity: 0; width: 1px; height: 1px }
+fieldset span { padding: 7px 14px; font-size: 14px; border-radius: 7px }
+fieldset input:checked + span { background: #204e44; color: #fff }
+fieldset input:focus-visible + span, :focus-visible { outline: 3px solid #b97423; outline-offset: 3px }
+.range { flex: 1 1 255px; gap: 9px }
+.range input { flex: 1; width: 100%; min-width: 64px }
+output { font-variant-numeric: tabular-nums; min-width: 65px; text-align: right }
+.toggles { margin-bottom: 20px; gap: 8px 20px; font-size: 14px }
+.toggles label { display: flex; align-items: center; gap: 7px; min-height: 26px }
+input[type=checkbox] { margin: 0; width: 16px; height: 16px }
+label:has(:disabled) { color: #747873 }
+.stage {
+  background: radial-gradient(ellipse at top, #e7e8e1, #dadcd5);
+  padding: clamp(10px, 2.5vw, 40px);
+  border-radius: 14px;
+}
+#mount { width: 100%; position: relative }
+#frame {
+  position: absolute; top: 0; left: 50%;
+  transform-origin: top center;
+  border-radius: 12px; color: #e8e9eb; background: #161718;
+  box-shadow: 0 12px 30px #15211d29, 0 1px 3px #1114;
+  overflow: hidden; user-select: none;
+  font: 14px/1 "Segoe UI", system-ui, sans-serif;
+}
+#caption { position: absolute; z-index: 3; top: 0; right: 0; display: flex; width: 138px; height: 32px; align-items: center }
+#caption span { width: 46px; display: grid; place-items: center }
+#caption svg { fill: none; stroke: currentColor; width: 12px; height: 12px; stroke-width: 1.1 }
+.mac #caption { left: 14px; width: 58px; gap: 8px; height: 28px }
+.mac #caption span { width: 12px; height: 12px; border-radius: 50%; background: #ff6059 }
+.mac #caption span:nth-child(2) { background: #ffbd44 }
+.mac #caption span:nth-child(3) { background: #28c840 }
+.mac #caption svg { display: none }
+.linux #caption { width: 108px }
+#system { height: 32px; background: #252628; padding-left: 15px; font-size: 12px; line-height: 32px }
+.mac #system { height: 28px; color: transparent; background: none }
+.linux #system { text-align: center; padding: 0 }
+#menu { position: absolute; inset-inline: 0; z-index: 2; background: #161718 }
+#primary, #actions, #drag, #extra, .add, .gear, .setting { display: flex; align-items: center }
+#drag { flex: 1; min-width: 0; height: calc(100% - 12px); border-radius: 6px }
+#drag.mark { background: #20483e; outline: 1px dashed #9bd4b9; outline-offset: -1px }
+#brand { font: italic 500 32px/1 Cormorant, Georgia, serif }
+#actions { gap: 8px }
+.add { height: 36px; width: 150px; justify-content: center; gap: 9px; background: #303336; border: 1px solid #727983; border-radius: 22px }
+#shortcut { font-size: 11px; color: #b2b8bf }
+.add.short { width: 100px }
+.add.icon { width: 36px; font-size: 20px }
+.gear { width: 36px; justify-content: center; height: 36px }
+.gear svg { width: 21px; height: 21px; stroke: currentColor; fill: none; stroke-linejoin: round; stroke-width: 1.55 }
+#extra { height: 40px; justify-content: center; gap: 26px; color: #aaafb6; font-size: 13px }
+.setting { gap: 10px }
+.setting b { padding: 7px 12px; color: #e8e9eb; background: #282b2e; border-radius: 6px; font-weight: 400 }
+.setting i { position: relative; width: 90px; height: 3px; background: #56585c; border-radius: 2px }
+.setting i::before { content: ""; position: absolute; width: 10px; height: 10px; background: #d1d5da; border-radius: 50%; top: -4px; left: 45% }
+#faces { display: flex; justify-content: center; gap: 20px; overflow: hidden }
+/* A 316 × 380 crop from each column of the existing 1800 × 890 gallery. */
+.watch { flex: 0 0 316px; height: 380px; background: url("gallery.png") no-repeat; transform-origin: top center }
+.metrics { justify-content: space-between; margin: 20px 0 7px; color: #45534e; font-variant-numeric: tabular-nums }
+#mode { font-size: 18px; font-weight: 600; color: #204e44 }
+p { margin: 6px 0; max-width: 90ch }
+small { display: block; margin-top: 16px; color: #58635d }
+@media (max-width: 520px) {
+  .stage { padding: 9px }
+  .controls { column-gap: 10px }
+  fieldset span { padding: 7px 10px }
+  .metrics { gap: 5px; font-size: 13px }
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1><span class="name">Fuseau</span>Title bar study</h1>
+    <a href="integrated-title-bar.md">Read the implementation plan ↗</a>
+  </header>
+  <div class="controls">
+    <fieldset aria-label="Desktop">
+      <label><input type="radio" name="os" value="windows" checked><span>Windows</span></label>
+      <label><input type="radio" name="os" value="mac"><span>macOS</span></label>
+      <label><input type="radio" name="os" value="linux"><span>Linux</span></label>
+    </fieldset>
+    <fieldset aria-label="Design">
+      <label><input type="radio" name="design" value="current"><span>0.1.43</span></label>
+      <label><input type="radio" name="design" value="proposed" checked><span>Proposed</span></label>
+    </fieldset>
+    <div class="range">
+      <label for="width">Window width</label>
+      <input type="range" id="width" min="340" max="1920" step="10" value="1400">
+      <output id="value" for="width">1400 px</output>
+    </div>
+  </div>
+  <div class="toggles">
+    <label><input id="mark" type="checkbox">Highlight drag area</label>
+    <label><input id="expanded" type="checkbox">Full menu bar</label>
+    <label><input id="hide" type="checkbox">Auto-hide menu</label>
+    <label><input id="reveal" type="checkbox" disabled>Reveal hidden menu</label>
+  </div>
+  <noscript>Enable JavaScript to compare the header layouts.</noscript>
+  <div class="stage">
+    <div id="mount">
+      <div id="frame" aria-hidden="true">
+        <div id="system">Fuseau</div>
+        <div id="caption">
+          <span><svg viewBox="0 0 12 12"><path d="M1 6.5H11"/></svg></span>
+          <span><svg viewBox="0 0 12 12"><rect x="1.5" y="1.5" width="9" height="9"/></svg></span>
+          <span><svg viewBox="0 0 12 12"><path d="M1 1L11 11M1 11L11 1"/></svg></span>
+        </div>
+        <div id="menu">
+          <div id="primary">
+            <div id="drag"><span id="brand">Fuseau</span></div>
+            <div id="actions">
+              <div class="add" id="add"><span>+</span><span id="label">Add city</span><span id="shortcut">Ctrl+K</span></div>
+              <div class="gear">
+                <svg viewBox="0 0 24 24">
+                  <circle cx="12" cy="12" r="3.8"/>
+                  <path d="M10 2h4l.5 2.7 1.9.8 2.3-1.4 2.7 2.8-1.4 2.3.7 1.8 2.3.4v3.2l-2.7.5-.9 1.8 1.3 2-2.8 2.4-2.3-1.4-1.5.6-.4 2.5h-3.4l-.5-2.5-1.8-.8-2.2 1.4-2.5-2.6 1.4-2.3-.8-1.9-2.4-.4v-3.5l2.6-.5.7-1.8-1.3-2.1 2.7-2.6 2.1 1.4 1.4-.6Z"/>
+                </svg>
+              </div>
+            </div>
+          </div>
+          <div id="extra" hidden>
+            <span class="setting">Face for all <b>Mixed　⌄</b></span>
+            <span class="setting">Case for all <b>Mixed　⌄</b></span>
+            <span class="setting">Size <b>Large　⌄</b></span>
+            <span class="setting">Roughness <i></i></span>
+            <span class="setting">Softness <i></i></span>
+            <span class="setting">Opacity <i></i></span>
+            <span class="setting">Theme <b>Graphite　⌄</b></span>
+          </div>
+        </div>
+        <div id="faces"></div>
+      </div>
+    </div>
+  </div>
+  <section aria-live="polite">
+    <div class="metrics"><strong id="mode"></strong><span id="measure"></span></div>
+    <p id="note"></p>
+  </section>
+  <small>Layout simulation only. The sample shows the first row of the gallery. Caption sizes are illustrative.
+    Only the comparison controls above the window are interactive. Measurements use logical pixels before scaling to fit.</small>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+const selected = name => document.querySelector('input[name="' + name + '"]:checked').value;
+const frame = byId("frame"), mount = byId("mount"), faces = byId("faces");
+for (let i = 0; i < 5; i++) {
+  const watch = document.createElement("div");
+  watch.className = "watch";
+  watch.style.backgroundPosition = -(70 + 336 * i) + "px -82px";
+  faces.append(watch);
+}
+function render() {
+  const w = Number(byId("width").value);
+  const os = selected("os"), mac = os === "mac";
+  const proposed = selected("design") === "proposed";
+  const integrated = proposed && os !== "linux";
+  const hide = byId("hide").checked;
+  const shown = !hide || byId("reveal").checked;
+  const expanded = integrated && byId("expanded").checked;
+  const full = expanded && w >= 1320;
+  byId("mark").disabled = byId("expanded").disabled = !integrated;
+  byId("reveal").disabled = !hide;
+  byId("value").textContent = w + " px";
+  frame.className = os;
+  frame.style.width = w + "px";
+  byId("system").hidden = integrated;
+  const native = integrated ? 0 : mac ? 28 : 32;
+  // Fixed sample button widths stand in for measurements from the desktop.
+  const compact = integrated && (hide || w < (mac ? 530 : 570));
+  const height = integrated ? (compact ? 44 : 56) : 78;
+  const padding = integrated ? (compact ? 12 : 24) : (w < 380 ? 12 : 36);
+  const left = integrated && mac ? 88 : padding;
+  const right = integrated && !mac ? 138 + (compact ? 12 : 16) : padding;
+  const room = w - left - right;
+  const short = compact && room < 150 + 44 + 64 + 86;
+  const icon = short && room < 100 + 44 + 64 + 86;
+  const nameWidth = room - (icon ? 36 : short ? 100 : 150) - 44;
+  const primary = byId("primary");
+  primary.style.padding = "0 " + right + "px 0 " + left + "px";
+  primary.style.height = height + "px";
+  byId("brand").style.fontSize = (integrated ? Math.min(32, Math.floor(nameWidth / 3)) : 32) + "px";
+  byId("actions").hidden = !shown;
+  byId("add").className = "add" + (icon ? " icon" : short ? " short" : "");
+  byId("label").hidden = icon;
+  byId("shortcut").hidden = short;
+  byId("shortcut").textContent = mac ? "⌘K" : "Ctrl+K";
+  byId("extra").hidden = !shown || !full;
+  byId("drag").classList.toggle("mark", integrated && byId("mark").checked);
+  byId("menu").style.top = native + "px";
+  byId("menu").hidden = !integrated && !shown;
+  const reserved = native + (hide ? (integrated ? height : 0) : height + (full ? 40 : 0));
+  const top = reserved + (hide && !integrated ? 16 : 0);
+  const columns = Math.max(1, Math.min(5, Math.floor((w - 36) / 336)));
+  const dialScale = Math.min(1, (w - 66) / 316);
+  Array.from(faces.children).forEach((watch, index) => {
+    watch.hidden = index >= columns;
+    watch.style.transform = "scale(" + dialScale + ")";
+  });
+  faces.style.paddingTop = top + "px";
+  const total = Math.ceil(top + 380 * dialScale + 10);
+  const scale = Math.min(1, mount.clientWidth / w);
+  frame.style.height = total + "px";
+  frame.style.transform = "translateX(-50%) scale(" + scale + ")";
+  mount.style.height = Math.ceil(total * scale) + "px";
+  const mode = integrated ? (compact ? "Compact header" : "Integrated header")
+    : proposed ? "Linux · System frame" : "Current layout · 0.1.43";
+  byId("mode").textContent = mode;
+  const drag = integrated ? "  ·  " + byId("drag").offsetWidth + " px drag area" : "";
+  byId("measure").textContent = reserved + " px reserved" + drag + "  ·  " + Math.round(scale * 100) + "% preview";
+  let note;
+  if (!integrated) {
+    note = proposed ? "The first release keeps Linux window controls with the desktop. Their order and appearance depend on the window manager."
+      : mac ? "The separate title strip reserves 28 px above the app controls."
+      : "A separate desktop caption sits above the app’s own toolbar.";
+    if (hide) note += " Auto-hide leaves the desktop caption in place.";
+  } else {
+    note = mac ? "The name sits clear of the native traffic lights. The gear stays at the far right."
+      : "The main row leaves room for Windows controls and keeps a clear area for moving the window.";
+    if (icon) note = "The plus opens Add city. Both app actions keep 36 px targets and stay clear of the native buttons.";
+    if (hide) note = "Toggle Reveal hidden menu to compare positions. The name stays on the solid title strip and the watches stay fixed.";
+    if (expanded) note += full ? " Shared controls use a second row when visible." : " Shared controls stay in Settings at this width.";
+    if (byId("mark").checked) note += " Green marks the draggable portion of the header.";
+  }
+  byId("note").textContent = note;
+}
+document.addEventListener("input", render);
+window.addEventListener("resize", render);
+render();
+</script>
+</body>
+</html>

@@ -1,6 +1,6 @@
 [package]
 name = "fuseau"
-version = "0.1.43"
+version = "0.1.44"
 edition = "2024"
 description = "A world clock with fine mechanical watch faces"
 license = "MIT OR Apache-2.0"
@@ -21,7 +21,16 @@ serde = { version = "1.0.230", features = ["derive"] }
 wgpu = { version = "27", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Graphics_Gdi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_Accessibility",
+    "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std", "NSAccessibility", "NSButton", "NSControl", "NSResponder", "NSView", "NSWindow", "NSWorkspace",
+] }
 
 [profile.release]
 lto = "thin"
