@@ -25,6 +25,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             text_color: theme.palette().text,
         })
         .antialiasing(true)
+        .scale_factor(App::scale_factor)
         .window(iced::window::Settings {
             size: iced::Size::new(1400.0, 900.0),
             min_size: Some(iced::Size::new(340.0, 360.0)),

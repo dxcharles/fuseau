@@ -146,6 +146,42 @@ pub struct Settings {
     /// The most frames drawn in a second: one of `FRAME_RATES`.
     #[serde(default = "default_frame_rate")]
     pub frame_rate: u32,
+    /// Size of everything in the window, as a percentage of what the
+    /// system asks for: one of `SCALES`. Linux only.
+    #[serde(default)]
+    pub scale: Scale,
+}
+
+/// A size for the interface, in percent of the system's own scale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Scale(pub u32);
+
+/// The sizes on offer. X11 has no setting of its own for this: the
+/// toolkit works a scale out from the size the monitor reports, and a
+/// remote desktop or a television reports one that makes everything far
+/// too large or too small.
+pub const SCALES: [Scale; 8] = [
+    Scale(50),
+    Scale(67),
+    Scale(75),
+    Scale(90),
+    Scale(100),
+    Scale(125),
+    Scale(150),
+    Scale(200),
+];
+
+impl Default for Scale {
+    fn default() -> Self {
+        Self(100)
+    }
+}
+
+impl std::fmt::Display for Scale {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}%", self.0)
+    }
 }
 
 /// The frame-rate caps on offer. Fewer frames cost less CPU and battery;
@@ -292,6 +328,7 @@ impl Settings {
             full_menu: false,
             hover_menu: false,
             frame_rate: default_frame_rate(),
+            scale: Scale::default(),
         }
     }
 
@@ -438,6 +475,7 @@ mod tests {
         assert_eq!(s.next_id(), 4);
         assert_eq!(s.lighting_softness, 0.5);
         assert!(!s.auto_hide && !s.full_menu && !s.hover_menu && !s.winding_crowns);
+        assert_eq!(s.scale, Scale(100));
     }
 
     #[test]

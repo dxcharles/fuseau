@@ -16,7 +16,9 @@ use jiff::tz::TimeZone;
 use crate::complications::{self, Calendar};
 use crate::geo::{self, City, Hit};
 use crate::movement::{Escapement, hand_angles};
-use crate::settings::{FRAME_RATES, MIN_OPACITY, Settings, TitleBar, WatchConfig, WatchSize};
+use crate::settings::{
+    FRAME_RATES, MIN_OPACITY, SCALES, Scale, Settings, TitleBar, WatchConfig, WatchSize,
+};
 use crate::solar::{Daylight, Site};
 use crate::time::{Reading, SmoothClock};
 use crate::ui::face::{CaseMetal, Context, DialColor, FaceKind, Finish, Metal, WatchFace};
@@ -412,6 +414,7 @@ pub enum Message {
     ActivateTitle,
     SetHoverMenu(bool),
     SetFrameRate(u32),
+    SetScale(Scale),
     SetWindingCrowns(bool),
     /// A dropdown in the menu row opened or closed.
     MenuDropdown(bool),
@@ -681,6 +684,26 @@ impl App {
             .unwrap_or(60)
     }
 
+    /// The size on offer nearest the saved one.
+    fn scale(&self) -> Scale {
+        let saved = self.settings.scale.0;
+        SCALES
+            .into_iter()
+            .min_by_key(|scale| scale.0.abs_diff(saved))
+            .unwrap_or_default()
+    }
+
+    /// What to multiply the system's scale by. Only Linux offers the
+    /// setting: elsewhere the system's scale is the user's own choice, and
+    /// the native title bars measure the window by it.
+    pub fn scale_factor(&self) -> f32 {
+        if cfg!(target_os = "linux") {
+            self.scale().0 as f32 / 100.
+        } else {
+            1.
+        }
+    }
+
     /// The least time between two frames.
     fn frame(&self) -> Duration {
         Duration::from_secs(1) / self.frame_rate()
@@ -807,6 +830,7 @@ impl App {
                 | Message::SetTitleBar(_)
                 | Message::SetHoverMenu(_)
                 | Message::SetFrameRate(_)
+                | Message::SetScale(_)
                 | Message::SetWindingCrowns(_)
         ) && matches!(
             self.toast.as_ref().and_then(|t| t.undo.as_ref()),
@@ -1375,6 +1399,10 @@ impl App {
             }
             Message::SetFrameRate(rate) => {
                 self.settings.frame_rate = rate;
+                self.persist();
+            }
+            Message::SetScale(scale) => {
+                self.settings.scale = scale;
                 self.persist();
             }
             Message::SetFullMenu(on) => {
@@ -2701,6 +2729,10 @@ mod tests {
         assert_eq!(rest(30.01), at + Duration::from_secs(1) / 30);
         app.settings.frame_rate = 100;
         assert_eq!(app.frame_rate(), 120);
+        app.settings.scale = super::Scale(70);
+        assert_eq!(app.scale(), super::Scale(67));
+        app.settings.scale = super::Scale(0);
+        assert_eq!(app.scale(), super::Scale(50));
     }
 
     /// Hovering back over the slot it came from undoes the move.

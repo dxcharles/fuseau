@@ -233,6 +233,23 @@ impl App {
         } else {
             "Using the system title bar."
         };
+        // Above the title bar: its status line belongs right under it.
+        let content = if cfg!(target_os = "linux") {
+            content.push(setting(
+                p,
+                "Interface size",
+                styled_pick_list(
+                    p,
+                    &SCALES[..],
+                    Some(self.scale()),
+                    Message::SetScale,
+                    Look::Panel,
+                )
+                .width(164),
+            ))
+        } else {
+            content
+        };
         let content = content
             .push(setting(
                 p,
