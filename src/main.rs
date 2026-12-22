@@ -15,6 +15,10 @@ use app::App;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     choose_renderer()?;
+    // Read before the window exists; App::new reports a file it can't use.
+    let (width, height) =
+        settings::Settings::load().map_or(settings::DEFAULT_WINDOW, |s| s.window_size());
+    let (min_width, min_height) = settings::MIN_WINDOW;
     let mut app = iced::application(App::new, App::update, App::view)
         .title(App::title)
         .theme(App::theme)
@@ -27,8 +31,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .antialiasing(true)
         .scale_factor(App::scale_factor)
         .window(iced::window::Settings {
-            size: iced::Size::new(1400.0, 900.0),
-            min_size: Some(iced::Size::new(340.0, 360.0)),
+            size: iced::Size::new(width, height),
+            min_size: Some(iced::Size::new(min_width, min_height)),
             icon: window_icon(),
             transparent: true,
             platform_specific: platform_specific(),

@@ -284,6 +284,7 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let cap = ctx.hand_metal(ctx.furniture_metal(STEEL));
     let hand = ctx.hand_color(HAND);
     let lume = ctx.lume_inset(0.38);
+    let k = ctx.stout();
     let g = ctx.design.geom(frame.size());
     let r = g.dial;
     let a = &ctx.angles;
@@ -295,7 +296,7 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let reserve = eight_day_reserve(rd.date, rd.hour, rd.minute, rd.seconds) as f32;
     let small = Propeller {
         length: s * 0.80,
-        width: s * 0.16,
+        width: s * 0.16 * ctx.broad(),
         tail: s * 0.15,
         lume,
     };
@@ -313,13 +314,13 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
 
     let hour = Propeller {
         length: r * 0.54,
-        width: r * 0.105,
+        width: r * 0.105 * k,
         tail: r * 0.08,
         lume,
     };
     let minute = Propeller {
         length: r * 0.86,
-        width: r * 0.085,
+        width: r * 0.085 * k,
         tail: r * 0.10,
         lume,
     };
@@ -351,7 +352,7 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         0.024,
         a.second as f32,
         ctx.hand_color(LUME),
-        |f, c, _| draw_seconds_hand(f, r, c),
+        |f, c, _| draw_seconds_hand(f, r, c, ctx.fine()),
     );
     draw_metal_cap(frame, g.c, r * 0.034, cap);
     if !ctx.traced {

@@ -480,6 +480,9 @@ pub struct Context<'a> {
     pub matte: f32,
     /// How far light scatters beneath the dial's surface, 0..1.
     pub subsurface: f32,
+    /// How much thicker than designed the hands are, from 0 (as designed)
+    /// to 1 (the boldest).
+    pub hand_weight: f32,
     /// The case and the dial's ground are ray-traced beneath this canvas:
     /// the face draws neither.
     pub traced: bool,
@@ -519,6 +522,42 @@ impl Context<'_> {
     /// except a blackened one.
     pub fn furniture_metal(&self, designed: Metal) -> Metal {
         self.case.filter(|m| !m.blackened()).unwrap_or(designed)
+    }
+
+    /// How many times wider than designed a hand is drawn, where the
+    /// boldest setting makes it `most` times as wide. Exactly 1 as
+    /// designed.
+    pub fn hand_gain(&self, most: f32) -> f32 {
+        1.0 + (most - 1.0) * self.hand_weight
+    }
+
+    /// The gain of a tapered seconds needle at its tip. As designed the
+    /// tip is under half a pixel on a small watch; a real one is up to
+    /// three times as wide.
+    pub fn fine(&self) -> f32 {
+        self.hand_gain(3.0)
+    }
+
+    /// The colour of a seconds needle on a watch with hands in `metal`.
+    /// As designed it is `thin`, a lighter or darker tone of the metal
+    /// that keeps a hairline legible. A bolder needle shows that tone as
+    /// a different colour from the other hands, so it takes theirs: fully
+    /// from half the first 100% on.
+    pub fn needle_color(&self, thin: Color, metal: Metal) -> Color {
+        lerp(thin, metal.mid, (self.hand_weight * 2.0).min(1.0))
+    }
+
+    /// The gain of an hour or minute hand. They are broad already and
+    /// gain less than a needle, to keep their shape.
+    pub fn broad(&self) -> f32 {
+        self.hand_gain(1.4)
+    }
+
+    /// The gain of the broadest hands: swords, propellers and batons that
+    /// carry a luminous strip. They gain the least, to stay clear of the
+    /// markers.
+    pub fn stout(&self) -> f32 {
+        self.hand_gain(1.25)
     }
 
     /// The metal of faceted hands, given the one the face was designed in.
@@ -677,6 +716,7 @@ struct Pose {
     dial: DialColor,
     matte: f32,
     subsurface: f32,
+    hand_weight: f32,
     traced: bool,
     lighting: super::traced::Lighting,
     date: bool,
@@ -703,6 +743,7 @@ impl Pose {
             dial: ctx.dial,
             matte: ctx.matte,
             subsurface: ctx.subsurface,
+            hand_weight: ctx.hand_weight,
             traced: ctx.traced,
             lighting: ctx.lighting,
             date: ctx.date,
@@ -892,6 +933,7 @@ mod tests {
                 dial: DialColor::default(),
                 matte: 0.0,
                 subsurface: 0.0,
+                hand_weight: 0.0,
                 traced: false,
                 lighting: Default::default(),
                 date: false,

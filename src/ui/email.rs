@@ -145,7 +145,11 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let g = ctx.design.geom(frame.size());
     let r = g.dial;
     let a = &ctx.angles;
-    let (hour, minute) = (Pomme::hour(r), Pomme::minute(r, 0.86));
+    let k = ctx.broad();
+    let (hour, minute) = (
+        Pomme::hour(r).weighted(k),
+        Pomme::minute(r, 0.86).weighted(k),
+    );
 
     with_shadow(
         frame,
@@ -175,7 +179,7 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         0.024,
         a.second as f32,
         blued,
-        |f, c, _| draw_seconds_hand(f, r, c),
+        |f, c, _| draw_seconds_hand(f, r, c, ctx.fine()),
     );
     ctx.hand_cap(frame, g.c, r * 0.036);
     if !ctx.traced {

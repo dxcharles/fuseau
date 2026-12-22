@@ -17,7 +17,8 @@ use crate::complications::{self, Calendar};
 use crate::geo::{self, City, Hit};
 use crate::movement::{Escapement, hand_angles};
 use crate::settings::{
-    FRAME_RATES, MIN_OPACITY, SCALES, Scale, Settings, TitleBar, WatchConfig, WatchSize,
+    FRAME_RATES, MAX_HAND_WEIGHT, MIN_OPACITY, SCALES, Scale, Settings, TitleBar, WatchConfig,
+    WatchSize,
 };
 use crate::solar::{Daylight, Site};
 use crate::time::{Reading, SmoothClock};
@@ -38,6 +39,8 @@ const TOAST_DURATION: Duration = Duration::from_secs(8);
 /// How long the pointer rests on a watch before its controls appear, so
 /// they don't flash up while it merely passes over.
 const HOVER_DELAY: Duration = Duration::from_millis(1200);
+/// A drag sends a stream of sizes: save the one it ends on.
+const WINDOW_SAVE_DELAY: Duration = Duration::from_millis(500);
 /// Controls already showing survive the pointer leaving for this long:
 /// a slip off the edge, or a trip into an open dropdown.
 const HOVER_GRACE: Duration = Duration::from_secs(1);
@@ -133,6 +136,8 @@ struct Watch {
     matte: f32,
     /// How far light scatters beneath the dial, 0..=1.
     subsurface: f32,
+    /// How much thicker than designed the hands are, 0..=1.
+    hand_weight: f32,
     /// South of the equator the moon waxes from the left.
     southern: bool,
     site: Option<Site>,
@@ -179,6 +184,7 @@ impl Watch {
             roulette: false,
             matte: 0.0,
             subsurface: 0.0,
+            hand_weight: 0.0,
             southern: city.is_some_and(|city| city.lat < 0.0),
             site: city.and_then(Site::from_city),
             daylight: std::cell::OnceCell::new(),
@@ -256,6 +262,7 @@ enum SharedField {
     Case,
     Matte,
     Softness,
+    HandWeight,
 }
 
 impl SharedField {
@@ -282,6 +289,7 @@ impl SharedField {
             Self::Case => restore!(case, home_case),
             Self::Matte => restore!(matte, home_matte),
             Self::Softness => restore!(subsurface, home_subsurface),
+            Self::HandWeight => restore!(hand_weight, home_hand_weight),
         }
     }
 }
@@ -307,6 +315,8 @@ pub struct App {
     force_system: bool,
     /// The earliest the next frame may be drawn, under the frame-rate cap.
     frame_due: Instant,
+    /// When to save a new window size: once the resizing has paused.
+    window_save: Option<Instant>,
     zone_checked: Instant,
     local_tz: TimeZone,
     escapement: Escapement,
@@ -399,6 +409,8 @@ pub enum Message {
     WindowOpened(window::Id),
     #[cfg(target_os = "macos")]
     WindowMetrics(window::Id),
+    /// The window has a new size, in logical pixels at the app's scale.
+    WindowResized(window::Id, iced::Size),
     SeeThrough(bool),
     /// Background opacity while the slider is dragged…
     SetOpacity(f32),
@@ -408,11 +420,14 @@ pub enum Message {
     SetSubsurface(f32),
     /// How matte the cases are while the slider is dragged…
     SetMatte(f32),
+    /// How much thicker the hands are while the slider is dragged…
+    SetHandWeight(f32),
     /// Extra diffusion for the ray-traced environment while dragged…
     SetLightingSoftness(f32),
     /// One watch's own levels (None: the home watch) while dragged…
     SetWatchMatte(Option<u64>, f32),
     SetWatchSubsurface(Option<u64>, f32),
+    SetWatchHandWeight(Option<u64>, f32),
     /// …any of them saved once it is let go.
     LookChosen,
     /// Open or close the settings panel.
@@ -481,6 +496,7 @@ impl App {
             force_system: std::env::var_os("FUSEAU_SYSTEM_TITLEBAR").as_deref()
                 == Some(std::ffi::OsStr::new("1")),
             frame_due: Instant::now(),
+            window_save: None,
             zone_checked: Instant::now(),
             home,
             local_tz,
@@ -548,6 +564,7 @@ impl App {
             roulette: settings.home_roulette,
             matte: level(settings.home_matte.unwrap_or(settings.matte)),
             subsurface: level(settings.home_subsurface.unwrap_or(settings.subsurface)),
+            hand_weight: hand_level(settings.home_hand_weight.unwrap_or(settings.hand_weight)),
             ..Watch::new(None, title, tz, face, settings.home.as_ref(), now, local_tz)
         }
     }
@@ -572,6 +589,7 @@ impl App {
             SharedField::Face => "Face",
             SharedField::Matte => "Case roughness",
             SharedField::Softness => "Dial softness",
+            SharedField::HandWeight => "Hand thickness",
         };
         self.toast = Some(Toast {
             message: format!("{name} applied to all watches"),
@@ -620,6 +638,7 @@ impl App {
                     roulette: w.roulette,
                     matte: level(w.matte.unwrap_or(self.settings.matte)),
                     subsurface: level(w.subsurface.unwrap_or(self.settings.subsurface)),
+                    hand_weight: hand_level(w.hand_weight.unwrap_or(self.settings.hand_weight)),
                     ..Watch::new(
                         Some(w.id),
                         title,
@@ -803,7 +822,10 @@ impl App {
                         });
                     }
                 }
-                Message::Frame(_) | Message::Pointer(_) | Message::FocusTitle(_) => {}
+                Message::Frame(_)
+                | Message::Pointer(_)
+                | Message::FocusTitle(_)
+                | Message::WindowResized(..) => {}
                 _ => self.title_focus = None,
             }
         }
@@ -874,6 +896,13 @@ impl App {
                     at + frame
                 };
                 self.now = self.clock.now(at);
+                if self.window_save.is_some_and(|due| at >= due) {
+                    self.window_save = None;
+                    // Quietly: nobody asked for this save.
+                    if !self.read_only && !cfg!(test) {
+                        let _ = self.settings.save();
+                    }
+                }
                 if at.saturating_duration_since(self.zone_checked) >= Duration::from_secs(60) {
                     self.zone_checked = at;
                     let zone = TimeZone::system();
@@ -1302,6 +1331,20 @@ impl App {
                 self.settings.size = size;
                 self.persist();
             }
+            Message::WindowResized(id, size) => {
+                // The system's logical pixels, which is what a window is
+                // opened in: the app's own scale is taken out again.
+                let scale = self.scale_factor();
+                let size = (size.width * scale, size.height * scale);
+                if self.settings.window != Some(size) {
+                    self.settings.window = Some(size);
+                    self.window_save = Some(self.last_frame + WINDOW_SAVE_DELAY);
+                }
+                #[cfg(target_os = "macos")]
+                return self.update(Message::WindowMetrics(id));
+                #[cfg(not(target_os = "macos"))]
+                let _ = id;
+            }
             #[cfg(target_os = "macos")]
             Message::WindowMetrics(id) => {
                 if self.integrate() && self.window == Some(id) {
@@ -1359,6 +1402,35 @@ impl App {
                 }
                 for w in std::iter::once(&mut self.home).chain(&mut self.watches) {
                     w.matte = to;
+                    w.dial.clear();
+                }
+            }
+            // Grande's calendar pointers rest in the cached dial.
+            Message::SetHandWeight(to) => {
+                let to = hand_level(to);
+                self.start_level(SharedField::HandWeight);
+                self.settings.hand_weight = to;
+                self.settings.home_hand_weight = None;
+                for w in &mut self.settings.watches {
+                    w.hand_weight = None;
+                }
+                for w in std::iter::once(&mut self.home).chain(&mut self.watches) {
+                    w.hand_weight = to;
+                    w.dial.clear();
+                }
+            }
+            Message::SetWatchHandWeight(id, to) => {
+                let to = hand_level(to);
+                match id {
+                    None => self.settings.home_hand_weight = Some(to),
+                    Some(id) => {
+                        if let Some(w) = self.settings.watches.iter_mut().find(|w| w.id == id) {
+                            w.hand_weight = Some(to);
+                        }
+                    }
+                }
+                if let Some(w) = self.watch_mut(id) {
+                    w.hand_weight = to;
                     w.dial.clear();
                 }
             }
@@ -1527,6 +1599,7 @@ impl App {
                     roulette: false,
                     matte: None,
                     subsurface: None,
+                    hand_weight: None,
                 });
                 self.toast = Some(Toast {
                     message: format!("Added {name}"),
@@ -1959,6 +2032,7 @@ impl App {
             dial: w.dial_color,
             matte: w.matte,
             subsurface: w.subsurface,
+            hand_weight: w.hand_weight,
             traced: self.ray_traced(),
             lighting: traced::Lighting {
                 room: self.room(),
@@ -2196,12 +2270,15 @@ fn day_word(delta: i32) -> &'static str {
 }
 
 /// Listen for Escape even in a focused input. Let inputs handle Enter first.
-fn on_event(event: Event, status: event::Status, _window: window::Id) -> Option<Message> {
+fn on_event(event: Event, status: event::Status, window: window::Id) -> Option<Message> {
     match event {
+        Event::Window(window::Event::Resized(size)) => {
+            return Some(Message::WindowResized(window, size));
+        }
         #[cfg(target_os = "macos")]
-        Event::Window(
-            window::Event::Resized(_) | window::Event::Rescaled(_) | window::Event::Focused,
-        ) => return Some(Message::WindowMetrics(_window)),
+        Event::Window(window::Event::Rescaled(_) | window::Event::Focused) => {
+            return Some(Message::WindowMetrics(window));
+        }
         Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
         | Event::Touch(iced::touch::Event::FingerLifted { .. }) => return Some(Message::DragEnd),
         Event::Touch(iced::touch::Event::FingerLost { .. })
@@ -2435,6 +2512,15 @@ fn finish(id: Option<&str>) -> Finish {
     id.and_then(Finish::from_id).unwrap_or_default()
 }
 
+/// A stored hand thickness, which runs past 100%.
+fn hand_level(stored: f32) -> f32 {
+    if stored.is_finite() {
+        stored.clamp(0.0, MAX_HAND_WEIGHT)
+    } else {
+        0.0
+    }
+}
+
 /// A watch's dial colour from its stored id; unknown or absent keeps the
 /// face's own.
 fn dial_color(id: Option<&str>) -> DialColor {
@@ -2579,10 +2665,12 @@ fn swatches<'a, T: Copy + PartialEq>(
     }
 }
 
+/// A slider from 0 to `most`, where 1 is shown as 100%.
 fn level_slider<'a>(
     p: Palette,
     label: &'a str,
     value: f32,
+    most: f32,
     on_change: impl Fn(f32) -> Message + 'a,
 ) -> Element<'a, Message> {
     column![
@@ -2593,7 +2681,7 @@ fn level_slider<'a>(
                 .size(13)
                 .color(p.muted)
         ],
-        slider(0.0..=1.0, value, on_change)
+        slider(0.0..=most, value, on_change)
             .on_release(Message::LookChosen)
             .step(0.01_f32)
             .width(Fill)

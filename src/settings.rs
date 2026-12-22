@@ -63,6 +63,10 @@ pub struct WatchConfig {
     /// global level.
     #[serde(default)]
     pub subsurface: Option<f32>,
+    /// How much thicker than designed the hands are, 0..=1; None uses the
+    /// global level.
+    #[serde(default)]
+    pub hand_weight: Option<f32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -126,6 +130,13 @@ pub struct Settings {
     /// The home watch's own subsurface level.
     #[serde(default)]
     pub home_subsurface: Option<f32>,
+    /// How much thicker than designed every watch's hands are: 0 leaves
+    /// them as designed, 1 is the boldest.
+    #[serde(default)]
+    pub hand_weight: f32,
+    /// The home watch's own hand thickness.
+    #[serde(default)]
+    pub home_hand_weight: Option<f32>,
     /// Light the cases and dials by ray tracing, where there is a GPU.
     #[serde(default)]
     pub ray_traced: bool,
@@ -157,7 +168,15 @@ pub struct Settings {
     /// system asks for: one of `SCALES`. Linux only.
     #[serde(default)]
     pub scale: Scale,
+    /// The window's width and height when it was last resized, in the
+    /// system's logical pixels; None opens it at the default size.
+    #[serde(default)]
+    pub window: Option<(f32, f32)>,
 }
+
+/// The size of the window on first run, and its least size.
+pub const DEFAULT_WINDOW: (f32, f32) = (1400.0, 900.0);
+pub const MIN_WINDOW: (f32, f32) = (340.0, 360.0);
 
 /// A size for the interface, in percent of the system's own scale.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -213,6 +232,11 @@ fn default_opacity() -> f32 {
 
 /// Below this the labels are lost against whatever is behind the window.
 pub const MIN_OPACITY: f32 = 0.2;
+
+/// The boldest hand thickness: 2 is shown as 200%. Past it the shapes
+/// stop reading as hands: a seconds needle would be as wide as its
+/// counterweight.
+pub const MAX_HAND_WEIGHT: f32 = 2.0;
 
 /// A mirror polish all over reads as too shiny; real cases mix polished
 /// and satin surfaces.
@@ -306,6 +330,7 @@ impl Settings {
                 roulette: false,
                 matte: None,
                 subsurface: None,
+                hand_weight: None,
             })
             .collect();
         Self {
@@ -328,6 +353,8 @@ impl Settings {
             subsurface: 0.0,
             home_matte: None,
             home_subsurface: None,
+            hand_weight: 0.0,
+            home_hand_weight: None,
             ray_traced: false,
             winding_crowns: false,
             room: default_room(),
@@ -338,6 +365,19 @@ impl Settings {
             hover_menu: false,
             frame_rate: default_frame_rate(),
             scale: Scale::default(),
+            window: None,
+        }
+    }
+
+    /// The size to open the window at: the one it had last, where the
+    /// file holds a usable one.
+    pub fn window_size(&self) -> (f32, f32) {
+        match self.window {
+            Some((w, h)) if w.is_finite() && h.is_finite() => (
+                w.clamp(MIN_WINDOW.0, 16384.0),
+                h.clamp(MIN_WINDOW.1, 16384.0),
+            ),
+            _ => DEFAULT_WINDOW,
         }
     }
 
@@ -366,6 +406,8 @@ impl Settings {
             home_roulette: self.home_roulette,
             home_matte: self.home_matte,
             home_subsurface: self.home_subsurface,
+            home_hand_weight: self.home_hand_weight,
+            window: self.window,
             ..fresh
         };
     }
@@ -488,6 +530,27 @@ mod tests {
         assert!(!s.auto_hide && !s.full_menu && !s.hover_menu && !s.winding_crowns);
         assert_eq!(s.scale, Scale(100));
         assert!(!s.home_roulette && !s.watches[0].roulette);
+        assert_eq!(
+            (s.hand_weight, s.home_hand_weight, s.watches[0].hand_weight),
+            (0.0, None, None)
+        );
+        assert_eq!(s.window_size(), DEFAULT_WINDOW);
+    }
+
+    #[test]
+    fn the_window_opens_at_its_last_usable_size() {
+        let mut s = Settings::first_run();
+        s.window = Some((900.0, 620.0));
+        let back: Settings = ron::from_str(&ron::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.window_size(), (900.0, 620.0));
+        // A reset keeps it, like the clocks.
+        s.reset_shared();
+        assert_eq!(s.window_size(), (900.0, 620.0));
+        // A hand-edited file may hold anything.
+        s.window = Some((12.0, 1e9));
+        assert_eq!(s.window_size(), (MIN_WINDOW.0, 16384.0));
+        s.window = Some((f32::NAN, 500.0));
+        assert_eq!(s.window_size(), DEFAULT_WINDOW);
     }
 
     #[test]

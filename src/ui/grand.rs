@@ -148,11 +148,12 @@ fn draw_calendar_hands(frame: &mut Frame, g: &Geom, ctx: &Context, motion: Optio
     let s = g.dial * SUB_R;
     // End inside the printed scale. The needle points at the reading
     // without covering the letters, even at the two ends of the arc.
+    let k = ctx.broad();
     let lance = Path::new(|b| {
         b.move_to(Point::new(0.0, -0.44 * s));
-        b.line_to(Point::new(0.046 * s, -0.14 * s));
+        b.line_to(Point::new(0.046 * s * k, -0.14 * s));
         b.line_to(Point::new(0.0, 0.14 * s));
-        b.line_to(Point::new(-0.046 * s, -0.14 * s));
+        b.line_to(Point::new(-0.046 * s * k, -0.14 * s));
         b.close();
     });
     for (x, initial, target) in [
@@ -179,11 +180,11 @@ fn draw_calendar_hands(frame: &mut Frame, g: &Geom, ctx: &Context, motion: Optio
                     f.stroke(
                         &Path::line(
                             Point::new(0.0, -0.40 * s),
-                            Point::new(-0.018 * s, -0.075 * s),
+                            Point::new(-0.018 * s * k, -0.075 * s),
                         ),
                         Stroke::default()
                             .with_color(ctx.hand_glint())
-                            .with_width(0.018 * s),
+                            .with_width(0.018 * s * k),
                     );
                 }
             },
@@ -1181,7 +1182,11 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let r = g.dial;
 
     let a = &ctx.angles;
-    let (hour, minute) = (Pomme::hour(r), Pomme::minute(r, 0.90));
+    let k = ctx.broad();
+    let (hour, minute) = (
+        Pomme::hour(r).weighted(k),
+        Pomme::minute(r, 0.90).weighted(k),
+    );
     with_shadow(
         frame,
         ctx.subsurface,

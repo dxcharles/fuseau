@@ -77,6 +77,17 @@ impl App {
             .width(190)
     }
 
+    fn hand_weight_setting(&self) -> slider::Slider<'_, f32, Message> {
+        slider(
+            0.0..=MAX_HAND_WEIGHT,
+            self.home.hand_weight,
+            Message::SetHandWeight,
+        )
+        .on_release(Message::LookChosen)
+        .step(0.01_f32)
+        .width(190)
+    }
+
     pub(super) fn settings_view(
         &self,
         bounds: iced::Size,
@@ -116,6 +127,15 @@ impl App {
                     .iter()
                     .any(|w| w.subsurface != self.home.subsurface),
                 self.subsurface_setting()
+            ),
+            level_setting(
+                p,
+                "Hand thickness",
+                self.home.hand_weight,
+                self.watches
+                    .iter()
+                    .any(|w| w.hand_weight != self.home.hand_weight),
+                self.hand_weight_setting()
             ),
             setting(p, "Size", self.size_setting()),
             space().height(6),

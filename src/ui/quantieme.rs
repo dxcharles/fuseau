@@ -296,16 +296,20 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let a = &ctx.angles;
     let rd = ctx.reading;
 
+    // A lance's thin shaft gains more than its head.
+    let (shaft, head) = (ctx.hand_gain(1.8), ctx.broad());
+
     // Power reserve hand.
     let pc = g.at(SIDE_X, SIDE_Y + 0.07);
     let s = r * RESERVE_R;
     let reserve = power_reserve(rd.hour, rd.minute, rd.seconds) as f32;
     let hand = Lance {
         length: s * 0.92,
-        shaft: s * 0.05,
-        head: s * 0.14,
+        shaft: s * 0.05 * shaft,
+        head: s * 0.14 * head,
         head_len: s * 0.32,
         tail: s * 0.12,
+        hub: s * 0.05 * 1.4,
     };
     metal_hand(
         frame,
@@ -329,8 +333,8 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         r,
         0.006,
         a.second as f32,
-        hands.dark,
-        |f, c, _| draw_sub_seconds(f, ss, c),
+        ctx.needle_color(hands.dark, hands),
+        |f, c, _| draw_sub_seconds(f, ss, c, ctx.fine()),
     );
     draw_metal_cap(frame, sc, ss * 0.10, hands);
 
@@ -339,17 +343,19 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let t = r * TIME_R;
     let hour = Lance {
         length: t * 0.62,
-        shaft: t * 0.034,
-        head: t * 0.13,
+        shaft: t * 0.034 * shaft,
+        head: t * 0.13 * head,
         head_len: t * 0.26,
         tail: t * 0.12,
+        hub: t * 0.034 * 1.4,
     };
     let minute = Lance {
         length: t * 0.94,
-        shaft: t * 0.028,
-        head: t * 0.10,
+        shaft: t * 0.028 * shaft,
+        head: t * 0.10 * head,
         head_len: t * 0.28,
         tail: t * 0.14,
+        hub: t * 0.028 * 1.4,
     };
     metal_hand(
         frame,

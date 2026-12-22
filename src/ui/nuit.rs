@@ -128,12 +128,12 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
 
     let hour = Leaf {
         length: r * 0.56,
-        width: r * 0.070,
+        width: r * 0.070 * ctx.broad(),
         tail: r * 0.06,
     };
     let minute = Leaf {
         length: r * 0.86,
-        width: r * 0.056,
+        width: r * 0.056 * ctx.broad(),
         tail: r * 0.07,
     };
     metal_hand(
@@ -164,7 +164,7 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         0.024,
         a.second as f32,
         hands.mid,
-        |f, c, _| draw_seconds_hand(f, r, c),
+        |f, c, _| draw_seconds_hand(f, r, c, ctx.fine()),
     );
     draw_metal_cap(frame, g.c, r * 0.030, hands);
     if !ctx.traced {

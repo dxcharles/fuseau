@@ -167,7 +167,38 @@ impl App {
                 actions = actions.push(chip(p, "Use system", Message::ResetHome));
             }
         }
-        column![actions, self.watch_pickers(w, Look::OnWatch)]
+        let id = w.id;
+        // A pill like the rows of finishes above it.
+        let thickness = container(
+            row![
+                text("Thickness").size(11).color(p.muted),
+                slider(0.0..=MAX_HAND_WEIGHT, w.hand_weight, move |v| {
+                    Message::SetWatchHandWeight(id, v)
+                })
+                .on_release(Message::LookChosen)
+                .step(0.01_f32)
+                .width(96)
+                .height(15),
+                text(format!("{:.0}%", w.hand_weight * 100.))
+                    .size(11)
+                    .color(p.muted)
+                    .width(30)
+                    .align_x(Right),
+            ]
+            .spacing(6)
+            .align_y(Center),
+        )
+        .padding([4, 9])
+        .style(move |_| container::Style {
+            background: Some(Color { a: 0.92, ..p.chip }.into()),
+            border: Border {
+                radius: 14.0.into(),
+                width: 1.0,
+                color: Color { a: 0.5, ..p.accent },
+            },
+            ..Default::default()
+        });
+        column![actions, self.watch_pickers(w, Look::OnWatch), thickness]
             .spacing(4)
             .align_x(Right)
             .into()
@@ -196,12 +227,23 @@ impl App {
         let pickers = self.watch_pickers(w, Look::Editor);
         let levels = column![]
             .spacing(8)
-            .push(level_slider(p, "Case roughness", w.matte, move |v| {
+            .push(level_slider(p, "Case roughness", w.matte, 1.0, move |v| {
                 Message::SetWatchMatte(id, v)
             }))
-            .push(level_slider(p, "Dial softness", w.subsurface, move |v| {
-                Message::SetWatchSubsurface(id, v)
-            }));
+            .push(level_slider(
+                p,
+                "Dial softness",
+                w.subsurface,
+                1.0,
+                move |v| Message::SetWatchSubsurface(id, v),
+            ))
+            .push(level_slider(
+                p,
+                "Hand thickness",
+                w.hand_weight,
+                MAX_HAND_WEIGHT,
+                move |v| Message::SetWatchHandWeight(id, v),
+            ));
         let mut content = pickers;
         if w.face == FaceKind::Astronomique {
             let info = if let Some(day) = w.solar_day() {

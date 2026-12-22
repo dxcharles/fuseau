@@ -351,7 +351,7 @@ fn equation_hand(frame: &mut Frame, g: &Geom, ctx: &Context) {
     let angle = equation_angle(equation_minutes(ctx.now).clamp(-15.0, 17.0));
     let needle = Leaf {
         length: s * 0.665,
-        width: s * 0.09,
+        width: s * 0.09 * ctx.broad(),
         tail: s * 0.21,
     };
     metal_hand(
@@ -491,7 +491,7 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     ] {
         let hand = Leaf {
             length: r * length,
-            width: r * width,
+            width: r * width * ctx.broad(),
             tail: r * 0.065,
         };
         metal_hand(
@@ -512,8 +512,8 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         r,
         0.023,
         a.second as f32,
-        hands.light,
-        |f, c, _| draw_seconds_hand(f, r * 0.805, c),
+        ctx.needle_color(hands.light, hands),
+        |f, c, _| draw_seconds_hand(f, r * 0.805, c, ctx.fine()),
     );
     draw_metal_cap(frame, g.c, r * 0.033, hands);
     if !ctx.traced {

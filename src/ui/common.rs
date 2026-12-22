@@ -573,6 +573,8 @@ pub struct Pomme {
     pub base_width: f32,
     pub tip_width: f32,
     pub tail: f32,
+    /// Radius of the boss over the pivot.
+    pub hub: f32,
 }
 
 impl Pomme {
@@ -604,7 +606,7 @@ impl Pomme {
                 .with_color(color)
                 .with_width(self.ring_width),
         );
-        frame.fill(&Path::circle(Point::ORIGIN, self.base_width * 1.1), color);
+        frame.fill(&Path::circle(Point::ORIGIN, self.hub), color);
 
         if let Some((glint, light)) = glint {
             // A narrow polished flank and the bevel around the open eye.
@@ -639,6 +641,7 @@ impl Pomme {
             base_width: r * 0.030,
             tip_width: r * 0.014,
             tail: r * 0.06,
+            hub: r * 0.030 * 1.1,
         }
     }
 
@@ -651,6 +654,23 @@ impl Pomme {
             base_width: r * 0.024,
             tip_width: r * 0.010,
             tail: r * 0.07,
+            hub: r * 0.024 * 1.1,
+        }
+    }
+
+    /// The same hand `k` times as wide. The ring grows a little with its
+    /// band so that the eye stays open, and the boss only once the shaft
+    /// would outgrow it.
+    pub fn weighted(self, k: f32) -> Self {
+        let ring_width = (self.ring_width * k).min(self.ring_radius * 0.6);
+        let base_width = self.base_width * k;
+        Self {
+            ring_radius: self.ring_radius + (ring_width - self.ring_width) / 2.0,
+            ring_width,
+            base_width,
+            tip_width: self.tip_width * k,
+            hub: self.hub.max(base_width * 0.72),
+            ..self
         }
     }
 
@@ -664,19 +684,28 @@ impl Pomme {
             base_width: s * 0.07,
             tip_width: s * 0.035,
             tail: s * 0.12,
+            hub: s * 0.07 * 1.1,
         }
     }
 }
 
-/// The slim seconds hand with a hollow counterweight ring.
-pub fn draw_seconds_hand(frame: &mut Frame, r: f32, color: Color) {
+/// How much wider a tapered needle is at its base when its tip is `k`
+/// times as wide: the tip gains the most, so the needle stays slender.
+fn base_gain(k: f32) -> f32 {
+    0.75 + 0.25 * k
+}
+
+/// The slim seconds hand with a hollow counterweight ring. Its tip is `k`
+/// times as wide as designed.
+pub fn draw_seconds_hand(frame: &mut Frame, r: f32, color: Color, k: f32) {
     let tip = r * 0.93;
     let tail = r * 0.20;
+    let (base, point) = (r * 0.007 * base_gain(k), r * 0.0022 * k);
     let needle = Path::new(|b| {
-        b.move_to(Point::new(-r * 0.007, tail - r * 0.04));
-        b.line_to(Point::new(r * 0.007, tail - r * 0.04));
-        b.line_to(Point::new(r * 0.0022, -tip));
-        b.line_to(Point::new(-r * 0.0022, -tip));
+        b.move_to(Point::new(-base, tail - r * 0.04));
+        b.line_to(Point::new(base, tail - r * 0.04));
+        b.line_to(Point::new(point, -tip));
+        b.line_to(Point::new(-point, -tip));
         b.close();
     });
     frame.fill(&needle, color);
@@ -1016,6 +1045,8 @@ pub struct Lance {
     pub head: f32,
     pub head_len: f32,
     pub tail: f32,
+    /// Radius of the boss over the pivot.
+    pub hub: f32,
 }
 
 impl Lance {
@@ -1034,7 +1065,7 @@ impl Lance {
         };
         fill_facets(frame, side(-1.0), side(1.0), color, f);
         frame.fill(
-            &Path::circle(Point::ORIGIN, self.shaft * 1.4),
+            &Path::circle(Point::ORIGIN, self.hub.max(self.shaft * 0.62)),
             f.map_or(color, |p| p.0),
         );
     }
@@ -1207,13 +1238,15 @@ pub fn seconds_scale(frame: &mut Frame, c: Point, s: f32, ink: Color) {
     }
 }
 
-/// A plain tapered seconds needle for a subdial of radius `s`.
-pub fn draw_sub_seconds(frame: &mut Frame, s: f32, color: Color) {
+/// A plain tapered seconds needle for a subdial of radius `s`. Its tip is
+/// `k` times as wide as designed.
+pub fn draw_sub_seconds(frame: &mut Frame, s: f32, color: Color, k: f32) {
+    let (base, point) = (s * 0.035 * base_gain(k), s * 0.012 * k);
     let needle = Path::new(|b| {
-        b.move_to(Point::new(-s * 0.035, s * 0.22));
-        b.line_to(Point::new(s * 0.035, s * 0.22));
-        b.line_to(Point::new(s * 0.012, -s * 0.90));
-        b.line_to(Point::new(-s * 0.012, -s * 0.90));
+        b.move_to(Point::new(-base, s * 0.22));
+        b.line_to(Point::new(base, s * 0.22));
+        b.line_to(Point::new(point, -s * 0.90));
+        b.line_to(Point::new(-point, -s * 0.90));
         b.close();
     });
     frame.fill(&needle, color);

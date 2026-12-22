@@ -334,7 +334,8 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
 
     let s = r * SECONDS_R;
     let sc = g.at(SECONDS_X, SECONDS_Y);
-    let seconds = Pomme::sub(s);
+    // Already three times the width of a plain needle: it gains less.
+    let seconds = Pomme::sub(s).weighted(ctx.broad());
     with_shadow(
         frame,
         ctx.subsurface,
@@ -347,7 +348,11 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     );
     ctx.hand_cap(frame, sc, s * 0.085);
 
-    let (hour, minute) = (Pomme::hour(r), Pomme::minute(r, 0.88));
+    let k = ctx.broad();
+    let (hour, minute) = (
+        Pomme::hour(r).weighted(k),
+        Pomme::minute(r, 0.88).weighted(k),
+    );
     with_shadow(
         frame,
         ctx.subsurface,

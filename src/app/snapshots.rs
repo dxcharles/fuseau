@@ -40,6 +40,7 @@ pub(super) fn scene() -> App {
             roulette: false,
             matte: None,
             subsurface: None,
+            hand_weight: None,
         })
         .collect();
     App::from_settings(
@@ -476,7 +477,18 @@ fn look_sliders_redraw_the_dials_and_tolerate_bad_files() {
     let _ = app.update(Message::SetMatte(0.3));
     assert_eq!(app.context(&app.watches[2]).matte, 0.3);
     assert_eq!(app.settings.watches[2].matte, None);
+    // Hand thickness follows the same rules.
+    let _ = app.update(Message::SetHandWeight(0.5));
+    let _ = app.update(Message::SetWatchHandWeight(id, 0.2));
+    app.rebuild();
+    assert_eq!(app.context(&app.watches[2]).hand_weight, 0.2);
+    assert_eq!(app.context(&app.home).hand_weight, 0.5);
+    let _ = app.update(Message::SetHandWeight(0.7));
+    assert_eq!(app.context(&app.watches[2]).hand_weight, 0.7);
+    assert_eq!(app.settings.watches[2].hand_weight, None);
     // A hand-edited file may hold anything.
+    app.settings.hand_weight = 9.0;
+    app.settings.home_hand_weight = Some(f32::NAN);
     app.settings.matte = f32::NAN;
     app.settings.lighting_softness = f32::NAN;
     app.settings.home_subsurface = Some(7.0);
@@ -484,6 +496,71 @@ fn look_sliders_redraw_the_dials_and_tolerate_bad_files() {
     let ctx = app.context(&app.home);
     assert_eq!((ctx.matte, ctx.subsurface), (0.0, 1.0));
     assert_eq!(ctx.lighting.softness, 0.0);
+    assert_eq!(ctx.hand_weight, 0.0);
+    assert_eq!(app.context(&app.watches[0]).hand_weight, MAX_HAND_WEIGHT);
+}
+
+/// Pixels that differ between two renders, within one rectangle.
+fn changed(a: &tiny_skia::Pixmap, b: &tiny_skia::Pixmap, x: u32, y: u32, w: u32, h: u32) -> usize {
+    (y..y + h)
+        .flat_map(|y| (x..x + w).map(move |x| (x, y)))
+        .filter(|&(x, y)| a.pixel(x, y) != b.pixel(x, y))
+        .count()
+}
+
+/// At 0% the hands are as designed, to the pixel. Above it every face in
+/// the gallery draws bolder hands, and nothing but its hands.
+#[test]
+fn hand_thickness_changes_only_the_hands_of_every_face() {
+    let mut app = scene();
+    let designed = render(&app, 1800, 890);
+    let _ = app.update(Message::SetHandWeight(0.0));
+    assert_eq!(
+        changed(&designed, &render(&app, 1800, 890), 0, 0, 1800, 890),
+        0
+    );
+    let _ = app.update(Message::SetHandWeight(MAX_HAND_WEIGHT));
+    let bold = render(&app, 1800, 890);
+    for row in 0..2 {
+        for col in 0..5 {
+            let n = changed(&designed, &bold, 93 + col * 336, 104 + row * 403, 270, 270);
+            // A dial is some 73,000 pixels.
+            assert!((40..6000).contains(&n), "dial ({row}, {col}): {n} pixels");
+        }
+    }
+}
+
+/// The size the window ends a resize at is kept for the next launch.
+#[test]
+fn a_resized_window_is_remembered() {
+    let mut app = scene();
+    assert_eq!(app.settings.window, None);
+    let id = window::Id::unique();
+    let _ = app.update(Message::WindowResized(id, iced::Size::new(980.0, 640.0)));
+    let _ = app.update(Message::WindowResized(id, iced::Size::new(1000.0, 700.0)));
+    assert_eq!(app.settings.window, Some((1000.0, 700.0)));
+    // Saved once the drag has paused, and not again until the next one.
+    let due = app.window_save.unwrap();
+    let _ = app.update(Message::Frame(due - Duration::from_millis(1)));
+    assert!(app.window_save.is_some());
+    let _ = app.update(Message::Frame(due));
+    assert!(app.window_save.is_none());
+    let _ = app.update(Message::WindowResized(id, iced::Size::new(1000.0, 700.0)));
+    assert!(app.window_save.is_none());
+}
+
+/// Astronomique's seconds needle tapers to a third of a pixel at the
+/// small size. The slider makes it paint more of the dial.
+#[test]
+fn hand_thickness_shows_the_astronomique_seconds_needle() {
+    let mut app = astronomical_scene();
+    app.settings.size = WatchSize::Small;
+    let designed = render(&app, 900, 400);
+    let _ = app.update(Message::SetWatchHandWeight(None, MAX_HAND_WEIGHT));
+    let bold = render(&app, 900, 400);
+    assert!(changed(&designed, &bold, 0, 0, 300, 400) > 40);
+    // The other two watches keep their own level.
+    assert_eq!(changed(&designed, &bold, 300, 0, 600, 400), 0);
 }
 
 /// Monday 1 January 2029 releases both retrograde hands, the month

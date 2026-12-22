@@ -304,10 +304,12 @@ impl Sword {
 }
 
 /// Seconds hand with a luminous disc near the tip.
-fn lollipop(frame: &mut Frame, r: f32, color: Color, lit: bool) {
+fn lollipop(frame: &mut Frame, r: f32, color: Color, lit: bool, k: f32) {
     frame.stroke(
         &Path::line(Point::new(0.0, r * 0.22), Point::new(0.0, -r * 0.92)),
-        Stroke::default().with_color(color).with_width(r * 0.012),
+        Stroke::default()
+            .with_color(color)
+            .with_width(r * 0.012 * k),
     );
     frame.fill(&Path::circle(Point::new(0.0, r * 0.22), r * 0.030), color);
     frame.fill(&Path::circle(Point::new(0.0, -r * 0.62), r * 0.046), color);
@@ -322,16 +324,17 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let a = &ctx.angles;
     let metal = ctx.hand_color(WHITE_GOLD.mid);
     let lume = ctx.lume_inset(0.42);
+    let k = ctx.stout();
 
     let hour = Sword {
         length: r * 0.52,
-        width: r * 0.125,
+        width: r * 0.125 * k,
         tail: r * 0.08,
         lume,
     };
     let minute = Sword {
         length: r * 0.86,
-        width: r * 0.095,
+        width: r * 0.095 * k,
         tail: r * 0.10,
         lume,
     };
@@ -363,7 +366,7 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         0.024,
         a.second as f32,
         metal,
-        |f, c, lit| lollipop(f, r, c, lit),
+        |f, c, lit| lollipop(f, r, c, lit, ctx.hand_gain(2.0)),
     );
     draw_metal_cap(frame, g.c, r * 0.040, ctx.hand_metal(WHITE_GOLD));
     if !ctx.traced {

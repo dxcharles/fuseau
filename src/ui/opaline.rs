@@ -124,19 +124,19 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         r,
         0.006,
         a.second as f32,
-        hands.dark,
-        |f, c, _| draw_sub_seconds(f, s, c),
+        ctx.needle_color(hands.dark, hands),
+        |f, c, _| draw_sub_seconds(f, s, c, ctx.fine()),
     );
     draw_metal_cap(frame, sc, s * 0.09, hands);
 
     let hour = Dauphine {
         length: r * 0.58,
-        width: r * 0.062,
+        width: r * 0.062 * ctx.broad(),
         tail: r * 0.08,
     };
     let minute = Dauphine {
         length: r * 0.90,
-        width: r * 0.052,
+        width: r * 0.052 * ctx.broad(),
         tail: r * 0.10,
     };
     metal_hand(

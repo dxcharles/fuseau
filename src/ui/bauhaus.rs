@@ -154,6 +154,9 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let g = ctx.design.geom(frame.size());
     let r = g.dial;
     let a = &ctx.angles;
+    // The slender batons gain more than a broad hand would.
+    let (k, fine) = (ctx.hand_gain(1.5), ctx.hand_gain(2.2));
+    let (hour, minute) = (r * 0.030 * k, r * 0.022 * k);
 
     let s = r * SECONDS_R;
     let sc = g.at(0.0, SECONDS_Y);
@@ -166,7 +169,7 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         a.second as f32,
         blued,
         |f, c, _| {
-            baton(f, s * 0.88, s * 0.24, s * 0.045, c, None);
+            baton(f, s * 0.88, s * 0.24, s * 0.045 * fine, c, None);
             f.fill(&Path::circle(Point::ORIGIN, s * 0.085), c);
         },
     );
@@ -179,7 +182,7 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         0.010,
         a.hour as f32,
         blued,
-        |f, c, lit| baton(f, r * 0.50, r * 0.10, r * 0.030, c, lit.then_some(glint)),
+        |f, c, lit| baton(f, r * 0.50, r * 0.10, hour, c, lit.then_some(glint)),
     );
     with_shadow(
         frame,
@@ -189,7 +192,7 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         0.016,
         a.minute as f32,
         blued,
-        |f, c, lit| baton(f, r * 0.84, r * 0.12, r * 0.022, c, lit.then_some(glint)),
+        |f, c, lit| baton(f, r * 0.84, r * 0.12, minute, c, lit.then_some(glint)),
     );
     ctx.hand_cap(frame, g.c, r * 0.032);
     if !ctx.traced {

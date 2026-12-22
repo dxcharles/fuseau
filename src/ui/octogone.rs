@@ -468,6 +468,7 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let a = &ctx.angles;
     let metal = ctx.hand_color(WHITE_GOLD.mid);
     let lume = ctx.lume_inset(0.54);
+    let (hour, minute) = (r * 0.068 * ctx.stout(), r * 0.056 * ctx.stout());
 
     with_shadow(
         frame,
@@ -477,7 +478,7 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         0.012,
         a.hour as f32,
         metal,
-        |f, c, lit| baton(f, r * 0.50, r * 0.09, r * 0.068, c, lit.then_some(lume)),
+        |f, c, lit| baton(f, r * 0.50, r * 0.09, hour, c, lit.then_some(lume)),
     );
     with_shadow(
         frame,
@@ -487,7 +488,7 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         0.018,
         a.minute as f32,
         metal,
-        |f, c, lit| baton(f, r * 0.80, r * 0.10, r * 0.056, c, lit.then_some(lume)),
+        |f, c, lit| baton(f, r * 0.80, r * 0.10, minute, c, lit.then_some(lume)),
     );
     with_shadow(
         frame,
@@ -497,7 +498,7 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         0.024,
         a.second as f32,
         metal,
-        |f, c, _| draw_seconds_hand(f, r, c),
+        |f, c, _| draw_seconds_hand(f, r, c, ctx.fine()),
     );
     draw_metal_cap(frame, g.c, r * 0.036, ctx.hand_metal(WHITE_GOLD));
     if !ctx.traced {
