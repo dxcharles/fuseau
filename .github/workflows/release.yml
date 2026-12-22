@@ -1,10 +1,12 @@
 name: Release
 
-# Pushing a tag such as v0.1.27 builds the packages on all three platforms
-# and attaches them to a GitHub release for that tag.
+# Pushing a tag such as v0.1.27 builds the packages on all three platforms,
+# signs the Windows build and attaches the files to a GitHub release for that
+# tag. Running the workflow by hand does the same but publishes nothing.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -40,6 +42,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Tag matches the version in Cargo.toml
+        if: github.event_name == 'push'
         shell: bash
         run: |
           version=$(cargo metadata --locked --no-deps --format-version 1 |
@@ -60,14 +63,98 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: fuseau-${{ runner.os }}
+          # The release takes every artifact named fuseau-*. The Windows files
+          # earn that name in the sign job.
+          name: ${{ runner.os == 'Windows' && 'unsigned-Windows' || format('fuseau-{0}', runner.os) }}
           path: target/dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  sign:
+    name: Sign the Windows build
+    needs: build
+    runs-on: windows-latest
+    # The environment holds the Azure settings and limits which branches and
+    # tags may sign. See docs/release.md.
+    environment: release
+    env:
+      # The certificate subject that the signed file must carry.
+      SIGNING_PUBLISHER: ${{ vars.SIGNING_PUBLISHER }}
+    permissions:
+      # To sign in to Azure as this workflow. No certificate or password is stored.
+      id-token: write
+    steps:
+      # This job can sign, so it has no checkout and runs no tests or build
+      # scripts: only the steps below.
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: unsigned-Windows
+          path: unsigned
+
+      - name: Unpack the portable build
+        shell: pwsh
+        run: |
+          if (-not "$env:SIGNING_PUBLISHER".Trim()) { throw 'The SIGNING_PUBLISHER variable is not set' }
+          # The MSIX stays behind: unsigned, it cannot be installed.
+          $zip = @(Get-ChildItem -Path unsigned -Filter *.zip)
+          if ($zip.Count -ne 1) { throw "Expected one ZIP, found $($zip.Count)" }
+          Expand-Archive -LiteralPath $zip[0].FullName -DestinationPath work
+          $status = (Get-AuthenticodeSignature -LiteralPath work/Fuseau/fuseau.exe).Status
+          if ($status -ne 'NotSigned') { throw "Expected an unsigned fuseau.exe, found $status" }
+          "FUSEAU_PACKAGE=$($zip[0].BaseName)" >> $env:GITHUB_ENV
+
+      - name: Sign in to Azure
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Sign fuseau.exe
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ vars.SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.SIGNING_PROFILE }}
+          files: ${{ github.workspace }}\work\Fuseau\fuseau.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      - name: Repack and check the file that ships
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist | Out-Null
+          # The same call as tools/package.py, so the ZIP keeps its layout.
+          python -I -c "import shutil, sys; shutil.make_archive(sys.argv[1], 'zip', root_dir='work', base_dir='Fuseau')" "dist/$($env:FUSEAU_PACKAGE)"
+          if ($LASTEXITCODE) { throw 'Repacking failed' }
+          Expand-Archive -LiteralPath "dist/$($env:FUSEAU_PACKAGE).zip" -DestinationPath shipped
+          $signature = Get-AuthenticodeSignature -LiteralPath shipped/Fuseau/fuseau.exe
+          if ($signature.Status -ne 'Valid') { throw "The signature is $($signature.Status)" }
+          # The certificate lasts three days. Only the timestamp keeps the
+          # signature valid after that.
+          if (-not $signature.TimeStamperCertificate) { throw 'The signature has no timestamp' }
+          # A valid signature is not enough: it must name the expected publisher.
+          $publisher = $signature.SignerCertificate.Subject
+          if ($publisher -cne "$env:SIGNING_PUBLISHER".Trim()) { throw "Signed by an unexpected publisher: $publisher" }
+          "Signed by $publisher"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fuseau-Windows
+          path: dist/
           if-no-files-found: error
           retention-days: 7
 
   publish:
     name: Publish the release
-    needs: build
+    # A run started by hand stops here: it rehearses the release.
+    if: github.event_name == 'push'
+    needs: [build, sign]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -77,14 +164,13 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
+          pattern: fuseau-*
           path: dist
           merge-multiple: true
 
       - name: Checksums
         working-directory: dist
         run: |
-          # An unsigned MSIX cannot be installed: it is only a packaging test.
-          rm -f ./*-unsigned.msix
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
@@ -107,10 +193,10 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           cat > notes.md <<'NOTES'
-          These builds are unsigned.
+          The Windows build is signed. The macOS and Linux builds are unsigned.
 
           - **macOS** (Apple Silicon): open the disk image and drag Fuseau to Applications. If macOS says the app is damaged or can’t be verified, and you trust the download, run `xattr -dr com.apple.quarantine /Applications/Fuseau.app`.
-          - **Windows**: unpack the ZIP and run `fuseau.exe`. SmartScreen may ask for confirmation.
+          - **Windows**: unpack the ZIP and run `fuseau.exe`. Its signature is listed under **Digital Signatures** in the file’s properties. SmartScreen may still ask for confirmation.
           - **Linux**: install the `.deb`, or unpack the tarball and run `fuseau`.
 
           `SHA256SUMS.txt` lists the checksum of each file. To check that a file was built from this repository by its release workflow, run `gh attestation verify <file> --repo dxcharles/fuseau` with the [GitHub CLI](https://cli.github.com).

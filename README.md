@@ -42,7 +42,7 @@ The opening at six o’clock shows a flying tourbillon. In the enlarged view, fo
 
 Download a build for Windows, macOS (Apple Silicon) or Linux from the [Releases page](https://github.com/dxcharles/fuseau/releases).
 
-The builds are unsigned, so macOS may say that Fuseau is damaged or can’t be verified. If you trust the download, drag Fuseau to Applications, then run
+From v0.1.48 on, `fuseau.exe` in the Windows build is code-signed. The macOS build is unsigned, so macOS may say that Fuseau is damaged or can’t be verified. If you trust the download, drag Fuseau to Applications, then run
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/Fuseau.app

@@ -41,14 +41,40 @@ Look in `target/dist`. The portable ZIP or tarball contains the binary and notic
 
 ### Publishing on GitHub
 
-Choose an unused version, update `Cargo.toml` and `Cargo.lock`, and commit the tested revision before tagging it. Update any README notes about features available only from source. The Release workflow checks that the tag matches the manifest, tests, builds and packages on Windows, macOS and Linux, then creates a GitHub release with the packages and a `SHA256SUMS.txt`. These builds are unsigned, and the unsigned MSIX is left out because it cannot be installed. The macOS build is for Apple Silicon.
+Choose an unused version, update `Cargo.toml` and `Cargo.lock`, and commit the tested revision before tagging it. Update any README notes about features available only from source. The Release workflow checks that the tag matches the manifest, tests, builds and packages on Windows, macOS and Linux, [signs the Windows program](#signing-the-windows-build), then creates a GitHub release with the packages and a `SHA256SUMS.txt`. The macOS and Linux builds are unsigned, and the unsigned MSIX is left out because it cannot be installed. The macOS build is for Apple Silicon.
 
 ```sh
 version=$(cargo metadata --locked --no-deps --format-version 1 | python -c 'import json, sys; print(json.load(sys.stdin)["packages"][0]["version"])')
 git tag -a "v$version" -m "Fuseau $version" && git push origin "v$version"
 ```
 
-To publish signed packages, build and sign them as described below and attach them to the release by hand.
+To publish a signed MSIX or a signed macOS build, build and sign it as described below and attach it to the release by hand.
+
+### Signing the Windows build
+
+The `sign` job of the Release workflow signs `fuseau.exe` with [Azure Artifact Signing](https://learn.microsoft.com/azure/artifact-signing/) and repacks the portable ZIP around it. It signs in to Azure through OpenID Connect, so GitHub stores no certificate or password. The job has no checkout and runs no tests or build scripts. If signing fails, nothing is published.
+
+Set it up once.
+
+1. In Microsoft Entra, register an application for the workflow and add a federated credential to it. The issuer is `https://token.actions.githubusercontent.com` and the audience is `api://AzureADTokenExchange`. The subject names the repository and the environment. Read its first part from GitHub, because repositories created after 15 July 2026 include their numeric ids: `gh api repos/OWNER/REPO/actions/oidc/customization/sub` returns it as `sub_claim_prefix`. Append `:environment:release`.
+2. Give the application’s service principal the **Artifact Signing Certificate Profile Signer** role on the certificate profile alone, not on the signing account or the subscription. The Azure CLI accepts the profile’s resource ID as the scope. The service principal’s object ID is listed under **Enterprise applications**.
+3. On GitHub, create an environment named `release`. Limit its deployment branches and tags to `main` and `v*`. Add a required reviewer if each signature should wait for an approval.
+4. In that environment, add the secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID`. Add the variables `SIGNING_ENDPOINT`, `SIGNING_ACCOUNT`, `SIGNING_PROFILE` and `SIGNING_PUBLISHER`. The endpoint is the regional address of the signing account, such as `https://wus2.codesigning.azure.net`. The publisher is the exact subject of the signing certificate, as `(Get-AuthenticodeSignature FILE).SignerCertificate.Subject` prints it for a file signed with the profile. The job fails if the signed program names any other publisher.
+
+```sh
+az ad app federated-credential create --id APP_ID --parameters '{"name":"github-release","issuer":"https://token.actions.githubusercontent.com","subject":"SUBJECT","audiences":["api://AzureADTokenExchange"]}'
+az role assignment create --assignee-object-id SP_OBJECT_ID --assignee-principal-type ServicePrincipal --role "Artifact Signing Certificate Profile Signer" --scope PROFILE_RESOURCE_ID
+```
+
+To rehearse, run the Release workflow by hand from `main` under **Actions → Release → Run workflow**. It tests, builds and signs, then stops without publishing. Download the `fuseau-Windows` artifact, unpack it and check the program from a Developer PowerShell.
+
+```powershell
+signtool verify /pa /v /tw fuseau.exe
+```
+
+If Azure rejects the sign-in, its message quotes the subject that GitHub presented. Compare it with the federated credential. The signing certificate lasts three days and only the timestamp keeps a signature valid after that, so the job fails when the timestamp is missing.
+
+The two Azure actions in the job are pinned to commits. To update one, read its release notes, then change the commit and the version in its comment together.
 
 ### Windows
 
