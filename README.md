@@ -6,7 +6,7 @@ Fuseau is a personal homage to *haute horlogerie*.
 
 I **vibe-coded Fuseau with Claude and OpenAI Codex** as a personal experiment in AI-generated software. I described how the watches should look and move. Claude wrote the original code. OpenAI Codex contributed to the controls, rendering, complications, tests and documentation. See [Contributors](CONTRIBUTORS.md).
 
-**Project status** — I may update Fuseau occasionally, but I’m not developing it actively. Feel free to fork it and modify it on your own.
+**Project status** — I may update Fuseau occasionally, but I’m not developing it actively. Feel free to fork it and modify it on your own. Pull requests are welcome, but a reply may take a while: see [Contributing](CONTRIBUTING.md).
 
 ![Ten Fuseau watches showing local times from Seattle to Sydney](docs/gallery.png)
 
