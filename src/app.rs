@@ -16,6 +16,7 @@ use jiff::tz::TimeZone;
 use crate::complications::{self, Calendar};
 use crate::geo::{self, City, Hit};
 use crate::movement::{Escapement, hand_angles};
+use crate::placement;
 use crate::settings::{
     FRAME_RATES, MAX_HAND_WEIGHT, MIN_OPACITY, SCALES, Scale, Settings, TitleBar, WatchConfig,
     WatchSize,
@@ -39,7 +40,7 @@ const TOAST_DURATION: Duration = Duration::from_secs(8);
 /// How long the pointer rests on a watch before its controls appear, so
 /// they don't flash up while it merely passes over.
 const HOVER_DELAY: Duration = Duration::from_millis(1200);
-/// A drag sends a stream of sizes: save the one it ends on.
+/// A drag sends a stream of places and sizes: save where it ends.
 const WINDOW_SAVE_DELAY: Duration = Duration::from_millis(500);
 /// Controls already showing survive the pointer leaving for this long:
 /// a slip off the edge, or a trip into an open dropdown.
@@ -315,7 +316,8 @@ pub struct App {
     force_system: bool,
     /// The earliest the next frame may be drawn, under the frame-rate cap.
     frame_due: Instant,
-    /// When to save a new window size: once the resizing has paused.
+    /// When to look where the window has got to and save that: once it
+    /// has stopped moving and resizing.
     window_save: Option<Instant>,
     zone_checked: Instant,
     local_tz: TimeZone,
@@ -409,8 +411,10 @@ pub enum Message {
     WindowOpened(window::Id),
     #[cfg(target_os = "macos")]
     WindowMetrics(window::Id),
-    /// The window has a new size, in logical pixels at the app's scale.
-    WindowResized(window::Id, iced::Size),
+    /// The window was moved, or resized if the flag is set.
+    WindowMoved(window::Id, bool),
+    /// How the window stands, now that it has come to rest.
+    WindowSeen(placement::Seen),
     SeeThrough(bool),
     /// Background opacity while the slider is dragged…
     SetOpacity(f32),
@@ -727,22 +731,22 @@ impl App {
 
     /// The size on offer nearest the saved one.
     fn scale(&self) -> Scale {
-        let saved = self.settings.scale.0;
-        SCALES
-            .into_iter()
-            .min_by_key(|scale| scale.0.abs_diff(saved))
-            .unwrap_or_default()
+        self.settings.interface_scale()
     }
 
-    /// What to multiply the system's scale by. Only Linux offers the
-    /// setting: elsewhere the system's scale is the user's own choice, and
-    /// the native title bars measure the window by it.
+    /// What to multiply the system's scale by.
     pub fn scale_factor(&self) -> f32 {
-        if cfg!(target_os = "linux") {
-            self.scale().0 as f32 / 100.
-        } else {
-            1.
-        }
+        self.settings.scale_factor()
+    }
+
+    /// Asks the window where it is, how large and in what state. Each
+    /// answer is the window's own at that moment, where the events of a
+    /// drag across monitors can pair a place with the wrong scale.
+    fn look(&self, id: window::Id) -> Task<Message> {
+        let interface = self.scale_factor();
+        window_state(id)
+            .then(move |(away, maximized)| window_seen(id, interface, away, maximized))
+            .map(Message::WindowSeen)
     }
 
     /// The least time between two frames.
@@ -825,7 +829,8 @@ impl App {
                 Message::Frame(_)
                 | Message::Pointer(_)
                 | Message::FocusTitle(_)
-                | Message::WindowResized(..) => {}
+                | Message::WindowMoved(..)
+                | Message::WindowSeen(_) => {}
                 _ => self.title_focus = None,
             }
         }
@@ -856,6 +861,7 @@ impl App {
                     | Message::Stir(..)
                     | Message::Leave(_)
                     | Message::DragOver(_)
+                    | Message::WindowSeen(_)
             )
         {
             self.preview.clear();
@@ -896,12 +902,9 @@ impl App {
                     at + frame
                 };
                 self.now = self.clock.now(at);
-                if self.window_save.is_some_and(|due| at >= due) {
+                let look = self.window_save.is_some_and(|due| at >= due);
+                if look {
                     self.window_save = None;
-                    // Quietly: nobody asked for this save.
-                    if !self.read_only && !cfg!(test) {
-                        let _ = self.settings.save();
-                    }
                 }
                 if at.saturating_duration_since(self.zone_checked) >= Duration::from_secs(60) {
                     self.zone_checked = at;
@@ -934,6 +937,9 @@ impl App {
                 }
                 if self.toast.as_ref().is_some_and(|t| at >= t.until) {
                     self.toast = None;
+                }
+                if look && let Some(id) = self.window {
+                    return self.look(id);
                 }
             }
             Message::EditCurrent => {
@@ -1331,19 +1337,24 @@ impl App {
                 self.settings.size = size;
                 self.persist();
             }
-            Message::WindowResized(id, size) => {
-                // The system's logical pixels, which is what a window is
-                // opened in: the app's own scale is taken out again.
-                let scale = self.scale_factor();
-                let size = (size.width * scale, size.height * scale);
-                if self.settings.window != Some(size) {
-                    self.settings.window = Some(size);
-                    self.window_save = Some(self.last_frame + WINDOW_SAVE_DELAY);
-                }
+            Message::WindowMoved(id, resized) => {
+                // The events give the frame's place and size while it is
+                // maximized or minimized too. Ask the window itself, once
+                // it is still.
+                self.window_save = Some(self.last_frame + WINDOW_SAVE_DELAY);
                 #[cfg(target_os = "macos")]
-                return self.update(Message::WindowMetrics(id));
+                if resized {
+                    return self.update(Message::WindowMetrics(id));
+                }
                 #[cfg(not(target_os = "macos"))]
-                let _ = id;
+                let _ = (id, resized);
+            }
+            Message::WindowSeen(seen) => {
+                // Quietly: nobody asked for this save.
+                let changed = placement::record(&mut self.settings, seen, placement::monitors());
+                if changed && !self.read_only && !cfg!(test) {
+                    let _ = self.settings.save();
+                }
             }
             #[cfg(target_os = "macos")]
             Message::WindowMetrics(id) => {
@@ -1359,7 +1370,14 @@ impl App {
                 let (frame, integrate) = (self.title.clone(), self.integrate());
                 #[cfg(windows)]
                 let palette = self.palette();
-                return window::run(id, move |window| {
+                // First, so that the window isn't seen at the size it
+                // goes back to for as long as the questions below take.
+                let maximize = if placement::MAXIMIZE_ONCE_OPEN && self.settings.window_maximized {
+                    window::maximize(id, true)
+                } else {
+                    Task::none()
+                };
+                let see_through = window::run(id, move |window| {
                     let yes = crate::transparency::supported(window);
                     #[cfg(windows)]
                     if crate::transparency::gpu() {
@@ -1368,12 +1386,16 @@ impl App {
                         );
                     }
                     #[cfg(target_os = "macos")]
-                    if integrate {
-                        title_bar::macos::measure(window, &frame);
+                    {
+                        placement::bring_back(window);
+                        if integrate {
+                            title_bar::macos::measure(window, &frame);
+                        }
                     }
                     yes
                 })
                 .map(Message::SeeThrough);
+                return maximize.chain(see_through);
             }
             Message::SeeThrough(yes) => self.see_through = yes,
             Message::SetOpacity(opacity) => self.settings.opacity = opacity,
@@ -2269,11 +2291,58 @@ fn day_word(delta: i32) -> &'static str {
     }
 }
 
+/// Whether the window is out of sight (minimized, full screen or hidden),
+/// and whether it is maximized.
+fn window_state(id: window::Id) -> Task<(bool, bool)> {
+    window::mode(id).then(move |mode| {
+        window::is_minimized(id).then(move |minimized| {
+            let away = minimized == Some(true) || mode != window::Mode::Windowed;
+            // macOS has no maximized state: a zoomed window is one of a
+            // certain size.
+            window::is_maximized(id)
+                .map(move |maximized| (away, maximized && !cfg!(target_os = "macos")))
+        })
+    })
+}
+
+/// Adds to that state the scale of the window's monitor, its corner and
+/// the size to ask for to open it as large again. `interface` is the scale
+/// the app adds to the system's.
+fn window_seen(
+    id: window::Id,
+    #[cfg_attr(windows, allow(unused_variables))] interface: f32,
+    away: bool,
+    maximized: bool,
+) -> Task<placement::Seen> {
+    window::scale_factor(id).then(move |scale| {
+        window::position(id).then(move |corner| {
+            // The integrated title bar makes a window larger inside than
+            // it was asked for: Windows is asked what it would take.
+            #[cfg(windows)]
+            let size = window::run(id, placement::asked);
+            #[cfg(not(windows))]
+            let size = window::size(id)
+                .map(move |size| Some((size.width * interface, size.height * interface)));
+            size.map(move |size| placement::Seen {
+                corner: corner.map(|at| (at.x, at.y)),
+                // No size, nothing to keep.
+                size: size.unwrap_or_default(),
+                scale,
+                maximized,
+                away,
+            })
+        })
+    })
+}
+
 /// Listen for Escape even in a focused input. Let inputs handle Enter first.
 fn on_event(event: Event, status: event::Status, window: window::Id) -> Option<Message> {
     match event {
-        Event::Window(window::Event::Resized(size)) => {
-            return Some(Message::WindowResized(window, size));
+        Event::Window(window::Event::Resized(_)) => {
+            return Some(Message::WindowMoved(window, true));
+        }
+        Event::Window(window::Event::Moved(_)) => {
+            return Some(Message::WindowMoved(window, false));
         }
         #[cfg(target_os = "macos")]
         Event::Window(window::Event::Rescaled(_) | window::Event::Focused) => {

@@ -1,6 +1,6 @@
 [package]
 name = "fuseau"
-version = "0.1.51"
+version = "0.1.52"
 edition = "2024"
 description = "A world clock with fine mechanical watch faces"
 license = "MIT OR Apache-2.0"
@@ -29,7 +29,7 @@ windows-sys = { version = "0.61", features = [
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
-    "std", "NSAccessibility", "NSButton", "NSControl", "NSResponder", "NSView", "NSWindow", "NSWorkspace",
+    "std", "NSAccessibility", "NSButton", "NSControl", "NSResponder", "NSScreen", "NSView", "NSWindow", "NSWorkspace",
 ] }
 
 [profile.release]

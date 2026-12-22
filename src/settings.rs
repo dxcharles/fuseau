@@ -168,10 +168,40 @@ pub struct Settings {
     /// system asks for: one of `SCALES`. Linux only.
     #[serde(default)]
     pub scale: Scale,
-    /// The window's width and height when it was last resized, in the
-    /// system's logical pixels; None opens it at the default size.
+    /// The window's width and height when it last came to rest neither
+    /// maximized nor minimized, in the system's logical pixels; None opens
+    /// it at the default size.
     #[serde(default)]
     pub window: Option<(f32, f32)>,
+    /// Where that window's top left corner was; None leaves the system to
+    /// place it, as Wayland always does.
+    #[serde(default)]
+    pub window_corner: Option<Corner>,
+    /// The window was maximized when it was last seen. It opens maximized,
+    /// and goes back to the size and place above.
+    #[serde(default)]
+    pub window_maximized: bool,
+    /// The monitors the window was last seen on. While they are the same,
+    /// it opens where it was even if part of it is on none of them.
+    /// Windows only.
+    #[serde(default)]
+    pub window_monitors: Vec<Monitor>,
+}
+
+/// A monitor's left, top, width and height on the desktop, in device
+/// pixels, and its dots per inch: 96 at a scale of 100%.
+pub type Monitor = (i32, i32, i32, i32, u32);
+
+/// The window's top left corner, as the system reported it.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Corner {
+    /// In the system's logical pixels on the monitor the window was on.
+    pub x: f32,
+    pub y: f32,
+    /// Device pixels to one of those logical pixels. Windows and X11 lay a
+    /// desktop out in device pixels, so it takes both to find the place
+    /// again among monitors of different scales.
+    pub scale: f32,
 }
 
 /// The size of the window on first run, and its least size.
@@ -366,6 +396,9 @@ impl Settings {
             frame_rate: default_frame_rate(),
             scale: Scale::default(),
             window: None,
+            window_corner: None,
+            window_maximized: false,
+            window_monitors: Vec::new(),
         }
     }
 
@@ -378,6 +411,32 @@ impl Settings {
                 h.clamp(MIN_WINDOW.1, 16384.0),
             ),
             _ => DEFAULT_WINDOW,
+        }
+    }
+
+    /// Where the window's corner was last, where the file holds a place a
+    /// desktop could have.
+    pub fn corner(&self) -> Option<Corner> {
+        self.window_corner
+            .filter(|c| c.x.abs() <= 1e6 && c.y.abs() <= 1e6 && (0.25..=16.0).contains(&c.scale))
+    }
+
+    /// The interface size on offer nearest the saved one.
+    pub fn interface_scale(&self) -> Scale {
+        SCALES
+            .into_iter()
+            .min_by_key(|scale| scale.0.abs_diff(self.scale.0))
+            .unwrap_or_default()
+    }
+
+    /// What to multiply the system's scale by. Only Linux offers the
+    /// setting: elsewhere the system's scale is the user's own choice, and
+    /// the native title bars measure the window by it.
+    pub fn scale_factor(&self) -> f32 {
+        if cfg!(target_os = "linux") {
+            self.interface_scale().0 as f32 / 100.
+        } else {
+            1.
         }
     }
 
@@ -408,6 +467,9 @@ impl Settings {
             home_subsurface: self.home_subsurface,
             home_hand_weight: self.home_hand_weight,
             window: self.window,
+            window_corner: self.window_corner,
+            window_maximized: self.window_maximized,
+            window_monitors: std::mem::take(&mut self.window_monitors),
             ..fresh
         };
     }
@@ -535,22 +597,62 @@ mod tests {
             (0.0, None, None)
         );
         assert_eq!(s.window_size(), DEFAULT_WINDOW);
+        assert_eq!((s.corner(), s.window_maximized), (None, false));
     }
 
     #[test]
-    fn the_window_opens_at_its_last_usable_size() {
+    fn the_window_opens_at_its_last_usable_size_and_place() {
         let mut s = Settings::first_run();
         s.window = Some((900.0, 620.0));
+        let corner = Corner {
+            x: -1700.5,
+            y: 240.0,
+            scale: 1.25,
+        };
+        s.window_corner = Some(corner);
+        s.window_maximized = true;
+        let monitors = vec![(-2560, 0, 2560, 1440, 120), (0, 0, 3840, 2160, 96)];
+        s.window_monitors = monitors.clone();
         let back: Settings = ron::from_str(&ron::to_string(&s).unwrap()).unwrap();
         assert_eq!(back.window_size(), (900.0, 620.0));
-        // A reset keeps it, like the clocks.
+        assert_eq!((back.corner(), back.window_maximized), (Some(corner), true));
+        assert_eq!(back.window_monitors, monitors);
+        // A file from 0.1.51 holds the size alone.
+        let old: Settings = ron::from_str("(window: Some((900.0, 620.0)))").unwrap();
+        assert_eq!(old.window_size(), (900.0, 620.0));
+        assert_eq!((old.corner(), old.window_maximized), (None, false));
+        assert!(old.window_monitors.is_empty());
+        // A reset keeps them, like the clocks.
         s.reset_shared();
         assert_eq!(s.window_size(), (900.0, 620.0));
+        assert_eq!((s.corner(), s.window_maximized), (Some(corner), true));
+        assert_eq!(s.window_monitors, monitors);
         // A hand-edited file may hold anything.
         s.window = Some((12.0, 1e9));
         assert_eq!(s.window_size(), (MIN_WINDOW.0, 16384.0));
         s.window = Some((f32::NAN, 500.0));
         assert_eq!(s.window_size(), DEFAULT_WINDOW);
+        let bad = [
+            (f32::NAN, 240.0, 1.0),
+            (10.0, f32::INFINITY, 1.0),
+            (4e9, 240.0, 1.0),
+            (10.0, 240.0, 0.0),
+            (10.0, 240.0, f32::NAN),
+        ];
+        for (x, y, scale) in bad {
+            s.window_corner = Some(Corner { x, y, scale });
+            assert_eq!(s.corner(), None, "{x} {y} {scale}");
+        }
+    }
+
+    #[test]
+    fn the_interface_scale_is_one_on_offer() {
+        let mut s = Settings::first_run();
+        assert_eq!(s.interface_scale(), Scale(100));
+        s.scale = Scale(140);
+        assert_eq!(s.interface_scale(), Scale(150));
+        let factor = if cfg!(target_os = "linux") { 1.5 } else { 1.0 };
+        assert_eq!(s.scale_factor(), factor);
     }
 
     #[test]

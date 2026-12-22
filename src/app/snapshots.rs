@@ -530,23 +530,47 @@ fn hand_thickness_changes_only_the_hands_of_every_face() {
     }
 }
 
-/// The size the window ends a resize at is kept for the next launch.
+/// Where the window comes to rest, and how large, is kept for the next
+/// launch.
 #[test]
-fn a_resized_window_is_remembered() {
+fn a_moved_or_resized_window_is_remembered() {
     let mut app = scene();
-    assert_eq!(app.settings.window, None);
+    let kept = |app: &App| (app.settings.window, app.settings.corner());
+    assert_eq!(kept(&app), (None, None));
     let id = window::Id::unique();
-    let _ = app.update(Message::WindowResized(id, iced::Size::new(980.0, 640.0)));
-    let _ = app.update(Message::WindowResized(id, iced::Size::new(1000.0, 700.0)));
-    assert_eq!(app.settings.window, Some((1000.0, 700.0)));
-    // Saved once the drag has paused, and not again until the next one.
+    // The events of a drag only say that there is something to look at…
+    let _ = app.update(Message::WindowMoved(id, false));
+    let _ = app.update(Message::WindowMoved(id, true));
+    assert_eq!(kept(&app), (None, None));
+    // …once it has paused, and not again until the next one.
     let due = app.window_save.unwrap();
     let _ = app.update(Message::Frame(due - Duration::from_millis(1)));
     assert!(app.window_save.is_some());
     let _ = app.update(Message::Frame(due));
     assert!(app.window_save.is_none());
-    let _ = app.update(Message::WindowResized(id, iced::Size::new(1000.0, 700.0)));
-    assert!(app.window_save.is_none());
+    // What the window then says of itself is what is kept.
+    let seen = crate::placement::Seen {
+        corner: Some((4100.0, 120.0)),
+        size: (1000.0, 700.0),
+        scale: 1.25,
+        maximized: false,
+        away: false,
+    };
+    let _ = app.update(Message::WindowSeen(seen));
+    let corner = crate::settings::Corner {
+        x: 4100.0,
+        y: 120.0,
+        scale: 1.25,
+    };
+    assert_eq!(kept(&app), (Some((1000.0, 700.0)), Some(corner)));
+    // Minimized, Windows parks it off the desktop: nothing to remember.
+    let _ = app.update(Message::WindowSeen(crate::placement::Seen {
+        corner: Some((-32000.0, -32000.0)),
+        size: (0.0, 0.0),
+        away: true,
+        ..seen
+    }));
+    assert_eq!(kept(&app), (Some((1000.0, 700.0)), Some(corner)));
 }
 
 /// Astronomique's seconds needle tapers to a third of a pixel at the

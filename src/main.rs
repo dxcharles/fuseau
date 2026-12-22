@@ -5,6 +5,7 @@ mod app;
 mod complications;
 mod geo;
 mod movement;
+mod placement;
 mod settings;
 mod solar;
 mod time;
@@ -16,8 +17,7 @@ use app::App;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     choose_renderer()?;
     // Read before the window exists; App::new reports a file it can't use.
-    let (width, height) =
-        settings::Settings::load().map_or(settings::DEFAULT_WINDOW, |s| s.window_size());
+    let opening = placement::opening(settings::Settings::load().ok().as_ref());
     let (min_width, min_height) = settings::MIN_WINDOW;
     let mut app = iced::application(App::new, App::update, App::view)
         .title(App::title)
@@ -31,7 +31,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .antialiasing(true)
         .scale_factor(App::scale_factor)
         .window(iced::window::Settings {
-            size: iced::Size::new(width, height),
+            size: opening.size,
+            position: opening.position,
+            maximized: opening.maximized,
             min_size: Some(iced::Size::new(min_width, min_height)),
             icon: window_icon(),
             transparent: true,
