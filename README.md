@@ -42,13 +42,11 @@ The opening at six o’clock shows a flying tourbillon. In the enlarged view, fo
 
 Download a build for Windows, macOS (Apple Silicon) or Linux from the [Releases page](https://github.com/dxcharles/fuseau/releases).
 
-From v0.1.48 on, `fuseau.exe` in the Windows build is code-signed. The macOS build is unsigned, so macOS may say that Fuseau is damaged or can’t be verified. If you trust the download, drag Fuseau to Applications, then run
+From v0.1.48 on, `fuseau.exe` in the Windows build is code-signed. From v0.1.49 on, the macOS disk image is signed and notarized by Apple: open it and drag Fuseau to Applications. Earlier macOS builds are unsigned, so macOS may say that Fuseau is damaged or can’t be verified. If you trust such a download, drag Fuseau to Applications, then run
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/Fuseau.app
 ```
-
-If the disk image itself won’t open, run `xattr -d com.apple.quarantine` on the downloaded `.dmg` first.
 
 Each release from v0.1.39 on carries a build attestation. To check that a download was built from this repository by its release workflow, install the [GitHub CLI](https://cli.github.com) and run
 
