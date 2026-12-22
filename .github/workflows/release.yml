@@ -161,7 +161,6 @@ jobs:
     env:
       # The Apple team that the signatures must name.
       MACOS_TEAM_ID: ${{ vars.MACOS_TEAM_ID }}
-      KEYCHAIN: ${{ runner.temp }}/signing.keychain-db
     steps:
       # This job can sign, so it has no checkout and runs no tests or build
       # scripts: only the steps below, with Apple's own tools.
@@ -184,6 +183,7 @@ jobs:
           # The tarball ships as it was built: unsigned.
           cp unsigned/*.tar.gz dist/
           echo "FUSEAU_PACKAGE=$(basename "${images[0]}" -unsigned.dmg)" >> "$GITHUB_ENV"
+          echo "KEYCHAIN=$RUNNER_TEMP/signing.keychain-db" >> "$GITHUB_ENV"
 
       - name: Load the certificate into a keychain of its own
         env:
