@@ -446,6 +446,14 @@ fn moon(frame: &mut Frame, c: Point, s: f32, age: f64, southern: bool, ink: Colo
     );
 }
 
+/// Lengths of the hour and minute hands and the inner edge of the minute
+/// track, in radii of the dial, whose hand rests in the track.
+pub const HANDS: Hands = Hands {
+    hour: 0.49,
+    minute: 0.748,
+    track: 0.736,
+};
+
 pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let g = ctx.design.geom(frame.size());
     let r = g.dial;
@@ -486,8 +494,8 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let hands = ctx.hand_metal(ROSE_GOLD);
     let a = &ctx.angles;
     for (angle, length, width, height) in [
-        (a.hour, 0.49, 0.064, 0.011),
-        (a.minute, 0.748, 0.043, 0.017),
+        (a.hour, HANDS.hour, 0.064, 0.011),
+        (a.minute, HANDS.minute, 0.043, 0.017),
     ] {
         let hand = Leaf {
             length: r * length,

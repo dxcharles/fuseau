@@ -563,6 +563,17 @@ pub fn label(frame: &mut Frame, content: &str, at: Point, size: f32, font: Font,
 
 // ------------------------------------------------------------------ hands
 
+/// A face's main hands against its minute track. A minute hand's tip
+/// rests at the track, and the hour hand is about two thirds as long, to
+/// end at the feet of the hour markers.
+pub struct Hands {
+    pub hour: f32,
+    pub minute: f32,
+    /// Where the minute track begins. Only the proportions test reads it.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub track: f32,
+}
+
 /// A "pomme" hand: tapered shaft, hollow moon ring, needle tip.
 /// Drawn pointing up (−y) around the origin.
 pub struct Pomme {
@@ -632,10 +643,10 @@ impl Pomme {
     }
 
     /// Hour and minute hands proportioned for a dial of radius `r`.
-    pub fn hour(r: f32) -> Self {
+    pub fn hour(r: f32, length: f32) -> Self {
         Self {
-            length: r * 0.52,
-            ring_at: r * 0.375,
+            length: r * length,
+            ring_at: r * (length - 0.145),
             ring_radius: r * 0.052,
             ring_width: r * 0.017,
             base_width: r * 0.030,
@@ -677,7 +688,8 @@ impl Pomme {
     /// A small hand for a subdial of radius `s`.
     pub fn sub(s: f32) -> Self {
         Self {
-            length: s * 0.82,
+            // The tip rests in the middle of the seconds track.
+            length: s * 0.86,
             ring_at: s * 0.55,
             ring_radius: s * 0.09,
             ring_width: s * 0.035,

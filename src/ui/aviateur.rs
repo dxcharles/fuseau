@@ -280,6 +280,14 @@ impl Propeller {
     }
 }
 
+/// Lengths of the hour and minute hands and the inner edge of the minute
+/// track, in radii of the dial.
+pub const HANDS: Hands = Hands {
+    hour: 0.54,
+    minute: 0.86,
+    track: 0.875,
+};
+
 pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let cap = ctx.hand_metal(ctx.furniture_metal(STEEL));
     let hand = ctx.hand_color(HAND);
@@ -313,13 +321,13 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     draw_metal_cap(frame, pc, s * 0.09, cap);
 
     let hour = Propeller {
-        length: r * 0.54,
+        length: r * HANDS.hour,
         width: r * 0.105 * k,
         tail: r * 0.08,
         lume,
     };
     let minute = Propeller {
-        length: r * 0.86,
+        length: r * HANDS.minute,
         width: r * 0.085 * k,
         tail: r * 0.10,
         lume,

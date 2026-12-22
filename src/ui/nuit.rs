@@ -120,6 +120,14 @@ fn draw_aventurine(frame: &mut Frame, g: &Geom) {
     }
 }
 
+/// Lengths of the hour and minute hands and the inner edge of the minute
+/// track, in radii of the dial.
+pub const HANDS: Hands = Hands {
+    hour: 0.56,
+    minute: 0.915,
+    track: 0.9285,
+};
+
 pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let hands = ctx.hand_metal(ctx.furniture_metal(WHITE_GOLD));
     let g = ctx.design.geom(frame.size());
@@ -127,12 +135,12 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let a = &ctx.angles;
 
     let hour = Leaf {
-        length: r * 0.56,
+        length: r * HANDS.hour,
         width: r * 0.070 * ctx.broad(),
         tail: r * 0.06,
     };
     let minute = Leaf {
-        length: r * 0.86,
+        length: r * HANDS.minute,
         width: r * 0.056 * ctx.broad(),
         tail: r * 0.07,
     };

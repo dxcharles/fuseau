@@ -1002,6 +1002,40 @@ mod tests {
     }
 
     /// Blasting a metal dulls it without changing its colour.
+    /// A minute hand's tip rests at its track and never passes the far
+    /// side of it. The hour hand is about two thirds as long.
+    #[test]
+    fn hands_are_in_watchmaking_proportion() {
+        use crate::ui::{
+            astronomique, aviateur, bauhaus, email, grand, guilloche, nuit, octogone, opaline,
+            plongeur, quantieme,
+        };
+        for (name, h) in [
+            ("email", email::HANDS),
+            ("guilloche", guilloche::HANDS),
+            ("grande", grand::HANDS),
+            ("nuit", nuit::HANDS),
+            ("opaline", opaline::HANDS),
+            ("bauhaus", bauhaus::HANDS),
+            ("octogone", octogone::HANDS),
+            ("plongeur", plongeur::HANDS),
+            ("aviateur", aviateur::HANDS),
+            ("quantieme", quantieme::HANDS),
+            ("astronomique", astronomique::HANDS),
+        ] {
+            let gap = h.track - h.minute;
+            assert!(
+                (-0.045..=0.03).contains(&gap),
+                "{name}: minute tip {gap} from its track"
+            );
+            let ratio = h.hour / h.minute;
+            assert!(
+                (0.60..=0.70).contains(&ratio),
+                "{name}: hour to minute {ratio}"
+            );
+        }
+    }
+
     #[test]
     fn a_matte_metal_keeps_its_colour() {
         use super::super::common::luminance;

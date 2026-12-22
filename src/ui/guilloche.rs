@@ -326,6 +326,14 @@ fn draw_seconds_dial(frame: &mut Frame, g: &Geom, ink: Color) {
     recess_edge(frame, c, s, r, rgba(ink, 0.6));
 }
 
+/// Lengths of the hour and minute hands and the inner edge of the minute
+/// track, in radii of the dial.
+pub const HANDS: Hands = Hands {
+    hour: 0.62,
+    minute: 0.91,
+    track: 0.919,
+};
+
 pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let blued = ctx.hand_color(BLUED);
     let g = ctx.design.geom(frame.size());
@@ -350,8 +358,8 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
 
     let k = ctx.broad();
     let (hour, minute) = (
-        Pomme::hour(r).weighted(k),
-        Pomme::minute(r, 0.88).weighted(k),
+        Pomme::hour(r, HANDS.hour).weighted(k),
+        Pomme::minute(r, HANDS.minute).weighted(k),
     );
     with_shadow(
         frame,

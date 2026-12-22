@@ -165,7 +165,9 @@ pub struct Tourbillon {
 
 /// Typical balance amplitude of a healthy movement: ~280°.
 pub const BALANCE_AMPLITUDE: f64 = 280.0 * PI / 180.0;
-pub const ESCAPE_TEETH: u32 = 15;
+/// Teeth of the escape wheel: 20 at 28,800 vph. The 15 of slower
+/// movements would have it turn a third faster than any does.
+pub const ESCAPE_TEETH: u32 = 20;
 
 pub fn tourbillon(seconds: f64, esc: &Escapement) -> Tourbillon {
     let bps = esc.rate.beats_per_second();

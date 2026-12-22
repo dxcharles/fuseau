@@ -146,24 +146,32 @@ fn draw_calendar_hands(frame: &mut Frame, g: &Geom, ctx: &Context, motion: Optio
     let from = motion.map_or(cal, |m| m.from);
     let advance = motion.map_or(1.0, |m| m.progress);
     let s = g.dial * SUB_R;
-    // End inside the printed scale. The needle points at the reading
-    // without covering the letters, even at the two ends of the arc.
+    // A lance near the pivot, drawn out into a fine needle that reaches
+    // its scale. The date's ends just under the ticks, slim where it
+    // crosses a figure. The weekday's scale is the names themselves: its
+    // needle stops at their feet and strikes none of them out.
     let k = ctx.broad();
-    let lance = Path::new(|b| {
-        b.move_to(Point::new(0.0, -0.44 * s));
-        b.line_to(Point::new(0.046 * s * k, -0.14 * s));
-        b.line_to(Point::new(0.0, 0.14 * s));
-        b.line_to(Point::new(-0.046 * s * k, -0.14 * s));
-        b.close();
-    });
-    for (x, initial, target) in [
+    let lance = |length: f32| {
+        Path::new(|b| {
+            b.move_to(Point::new(0.0, -length * s));
+            b.line_to(Point::new(0.013 * s * k, -0.40 * s));
+            b.line_to(Point::new(0.046 * s * k, -0.14 * s));
+            b.line_to(Point::new(0.0, 0.14 * s));
+            b.line_to(Point::new(-0.046 * s * k, -0.14 * s));
+            b.line_to(Point::new(-0.013 * s * k, -0.40 * s));
+            b.close();
+        })
+    };
+    for (x, length, initial, target) in [
         (
             -SUB_X,
+            0.50,
             weekday_angle(from.weekday),
             weekday_angle(cal.weekday),
         ),
-        (SUB_X, date_angle(from.day), date_angle(cal.day)),
+        (SUB_X, 0.84, date_angle(from.day), date_angle(cal.day)),
     ] {
+        let lance = lance(length);
         let c = g.at(x, 0.0);
         let angle = initial + (target - initial) * advance;
         with_shadow(
@@ -1176,6 +1184,14 @@ pub fn draw_running(frame: &mut Frame, ctx: &Context) {
     draw_mechanism(frame, ctx, g.at(0.0, TOURB_Y), g.dial * TOURB_R);
 }
 
+/// Lengths of the hour and minute hands and the inner edge of the minute
+/// track, in radii of the dial.
+pub const HANDS: Hands = Hands {
+    hour: 0.58,
+    minute: 0.9,
+    track: 0.915,
+};
+
 pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let blued = ctx.hand_color(BLUED);
     let g = ctx.design.geom(frame.size());
@@ -1184,8 +1200,8 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let a = &ctx.angles;
     let k = ctx.broad();
     let (hour, minute) = (
-        Pomme::hour(r).weighted(k),
-        Pomme::minute(r, 0.90).weighted(k),
+        Pomme::hour(r, HANDS.hour).weighted(k),
+        Pomme::minute(r, HANDS.minute).weighted(k),
     );
     with_shadow(
         frame,

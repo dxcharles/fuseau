@@ -289,6 +289,14 @@ fn draw_reserve_scale(frame: &mut Frame, g: &Geom, print: Color) {
     );
 }
 
+/// Lengths of the hour and minute hands and the inner edge of the minute
+/// track, in radii of the time dial, whose hand rests in the track.
+pub const HANDS: Hands = Hands {
+    hour: 0.62,
+    minute: 0.94,
+    track: 0.9,
+};
+
 pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let hands = ctx.hand_metal(ctx.furniture_metal(ROSE_GOLD));
     let g = ctx.design.geom(frame.size());
@@ -342,7 +350,7 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let tc = g.at(0.0, TIME_Y);
     let t = r * TIME_R;
     let hour = Lance {
-        length: t * 0.62,
+        length: t * HANDS.hour,
         shaft: t * 0.034 * shaft,
         head: t * 0.13 * head,
         head_len: t * 0.26,
@@ -350,7 +358,7 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         hub: t * 0.034 * 1.4,
     };
     let minute = Lance {
-        length: t * 0.94,
+        length: t * HANDS.minute,
         shaft: t * 0.028 * shaft,
         head: t * 0.10 * head,
         head_len: t * 0.28,

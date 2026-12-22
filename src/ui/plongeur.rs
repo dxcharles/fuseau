@@ -318,6 +318,14 @@ fn lollipop(frame: &mut Frame, r: f32, color: Color, lit: bool, k: f32) {
     }
 }
 
+/// Lengths of the hour and minute hands and the inner edge of the minute
+/// track, in radii of the dial's opening.
+pub const HANDS: Hands = Hands {
+    hour: 0.56,
+    minute: 0.9,
+    track: 0.915,
+};
+
 pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let g = ctx.design.geom(frame.size());
     let r = g.dial * OPENING;
@@ -327,13 +335,13 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let k = ctx.stout();
 
     let hour = Sword {
-        length: r * 0.52,
+        length: r * HANDS.hour,
         width: r * 0.125 * k,
         tail: r * 0.08,
         lume,
     };
     let minute = Sword {
-        length: r * 0.86,
+        length: r * HANDS.minute,
         width: r * 0.095 * k,
         tail: r * 0.10,
         lume,

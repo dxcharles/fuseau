@@ -109,6 +109,14 @@ pub fn draw_dial(frame: &mut Frame, ctx: &Context) {
     seconds_scale(frame, sc, s, print);
 }
 
+/// Lengths of the hour and minute hands and the inner edge of the minute
+/// track, in radii of the dial.
+pub const HANDS: Hands = Hands {
+    hour: 0.58,
+    minute: 0.9,
+    track: 0.925,
+};
+
 pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let hands = ctx.hand_metal(ctx.furniture_metal(YELLOW_GOLD));
     let g = ctx.design.geom(frame.size());
@@ -130,12 +138,12 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     draw_metal_cap(frame, sc, s * 0.09, hands);
 
     let hour = Dauphine {
-        length: r * 0.58,
+        length: r * HANDS.hour,
         width: r * 0.062 * ctx.broad(),
         tail: r * 0.08,
     };
     let minute = Dauphine {
-        length: r * 0.90,
+        length: r * HANDS.minute,
         width: r * 0.052 * ctx.broad(),
         tail: r * 0.10,
     };

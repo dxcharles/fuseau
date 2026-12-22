@@ -140,6 +140,14 @@ fn draw_day_night(frame: &mut Frame, g: &Geom, is_day: bool, case: Metal) {
     day_night_aperture(frame, g.at(0.0, 0.40), r * 0.075, is_day, case.mid);
 }
 
+/// Lengths of the hour and minute hands and the inner edge of the minute
+/// track, in radii of the dial.
+pub const HANDS: Hands = Hands {
+    hour: 0.6,
+    minute: 0.885,
+    track: 0.89,
+};
+
 pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let blued = ctx.hand_color(BLUED);
     let g = ctx.design.geom(frame.size());
@@ -147,8 +155,8 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let a = &ctx.angles;
     let k = ctx.broad();
     let (hour, minute) = (
-        Pomme::hour(r).weighted(k),
-        Pomme::minute(r, 0.86).weighted(k),
+        Pomme::hour(r, HANDS.hour).weighted(k),
+        Pomme::minute(r, HANDS.minute).weighted(k),
     );
 
     with_shadow(

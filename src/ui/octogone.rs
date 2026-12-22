@@ -462,6 +462,14 @@ fn baton(frame: &mut Frame, length: f32, tail: f32, width: f32, color: Color, lu
     }
 }
 
+/// Lengths of the hour and minute hands and the inner edge of the minute
+/// track, in radii of the dial's opening.
+pub const HANDS: Hands = Hands {
+    hour: 0.58,
+    minute: 0.91,
+    track: 0.925,
+};
+
 pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
     let g = ctx.design.geom(frame.size());
     let r = g.dial * OPENING;
@@ -478,7 +486,7 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         0.012,
         a.hour as f32,
         metal,
-        |f, c, lit| baton(f, r * 0.50, r * 0.09, hour, c, lit.then_some(lume)),
+        |f, c, lit| baton(f, r * HANDS.hour, r * 0.09, hour, c, lit.then_some(lume)),
     );
     with_shadow(
         frame,
@@ -488,7 +496,16 @@ pub fn draw_moving(frame: &mut Frame, ctx: &Context) {
         0.018,
         a.minute as f32,
         metal,
-        |f, c, lit| baton(f, r * 0.80, r * 0.10, minute, c, lit.then_some(lume)),
+        |f, c, lit| {
+            baton(
+                f,
+                r * HANDS.minute,
+                r * 0.10,
+                minute,
+                c,
+                lit.then_some(lume),
+            )
+        },
     );
     with_shadow(
         frame,
