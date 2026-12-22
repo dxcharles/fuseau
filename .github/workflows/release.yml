@@ -1,8 +1,9 @@
 name: Release
 
 # Pushing a tag such as v0.1.27 builds the packages on all three platforms,
-# signs the Windows build and attaches the files to a GitHub release for that
-# tag. Running the workflow by hand does the same but publishes nothing.
+# signs the Windows build, signs and notarizes the macOS disk image and
+# attaches the files to a GitHub release for that tag. Running the workflow by
+# hand does the same but publishes nothing.
 on:
   push:
     tags: ["v*"]
@@ -63,9 +64,9 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          # The release takes every artifact named fuseau-*. The Windows files
-          # earn that name in the sign job.
-          name: ${{ runner.os == 'Windows' && 'unsigned-Windows' || format('fuseau-{0}', runner.os) }}
+          # The release takes every artifact named fuseau-*. The Windows and
+          # macOS files earn that name in their signing jobs.
+          name: ${{ runner.os == 'Linux' && 'fuseau-Linux' || format('unsigned-{0}', runner.os) }}
           path: target/dist/
           if-no-files-found: error
           retention-days: 7
@@ -150,11 +151,122 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  sign-macos:
+    name: Sign and notarize the macOS build
+    needs: build
+    runs-on: macos-latest
+    # The environment holds the certificate and the notary sign-in, and limits
+    # which branches and tags may use them. See docs/release.md.
+    environment: release
+    env:
+      # The Apple team that the signatures must name.
+      MACOS_TEAM_ID: ${{ vars.MACOS_TEAM_ID }}
+      KEYCHAIN: ${{ runner.temp }}/signing.keychain-db
+    steps:
+      # This job can sign, so it has no checkout and runs no tests or build
+      # scripts: only the steps below, with Apple's own tools.
+      - uses: actions/download-artifact@v8
+        with:
+          name: unsigned-macOS
+          path: unsigned
+
+      - name: Take the app out of the unsigned disk image
+        run: |
+          set -euo pipefail
+          [ -n "$MACOS_TEAM_ID" ] || { echo 'The MACOS_TEAM_ID variable is not set' >&2; exit 1; }
+          shopt -s nullglob
+          images=(unsigned/*-unsigned.dmg)
+          [ "${#images[@]}" -eq 1 ] || { echo "Expected one disk image, found ${#images[@]}" >&2; exit 1; }
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/unsigned" "${images[0]}"
+          mkdir disk dist
+          ditto "$RUNNER_TEMP/unsigned/Fuseau.app" disk/Fuseau.app
+          hdiutil detach "$RUNNER_TEMP/unsigned"
+          # The tarball ships as it was built: unsigned.
+          cp unsigned/*.tar.gz dist/
+          echo "FUSEAU_PACKAGE=$(basename "${images[0]}" -unsigned.dmg)" >> "$GITHUB_ENV"
+
+      - name: Load the certificate into a keychain of its own
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [ -n "$MACOS_CERTIFICATE" ] || { echo 'The MACOS_CERTIFICATE secret is not set' >&2; exit 1; }
+          password=$(openssl rand -hex 24)
+          security create-keychain -p "$password" "$KEYCHAIN"
+          security set-keychain-settings -lut 3600 "$KEYCHAIN"
+          security unlock-keychain -p "$password" "$KEYCHAIN"
+          printf %s "$MACOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$KEYCHAIN" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          # Lets codesign use the key without a prompt that nobody could answer.
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          # Only an identity whose chain reaches Apple's root counts as valid.
+          identity=$(security find-identity -v -p codesigning "$KEYCHAIN" | awk '/Developer ID Application/ { print $2; exit }')
+          [ -n "$identity" ] || { echo 'The keychain holds no valid Developer ID Application identity' >&2; exit 1; }
+          echo "MACOS_IDENTITY=$identity" >> "$GITHUB_ENV"
+
+      - name: Sign the app and the disk image
+        run: |
+          set -euo pipefail
+          codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" --sign "$MACOS_IDENTITY" disk/Fuseau.app
+          codesign --verify --deep --strict disk/Fuseau.app
+          ln -s /Applications disk/Applications
+          # The same call as tools/package.py, so the disk image keeps its layout.
+          hdiutil create -ov -volname Fuseau -srcfolder disk -format UDZO "dist/$FUSEAU_PACKAGE.dmg"
+          # A new image is sometimes busy for a moment on the runner.
+          for attempt in 1 2 3; do
+            hdiutil verify "dist/$FUSEAU_PACKAGE.dmg" && break
+            [ "$attempt" -lt 3 ] || exit 1
+            sleep 10
+          done
+          codesign --force --timestamp --keychain "$KEYCHAIN" --sign "$MACOS_IDENTITY" "dist/$FUSEAU_PACKAGE.dmg"
+          codesign --verify --strict "dist/$FUSEAU_PACKAGE.dmg"
+
+      - name: Remove the keychain
+        if: always()
+        run: security delete-keychain "$KEYCHAIN" || true
+
+      - name: Notarize the disk image
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          xcrun notarytool submit "dist/$FUSEAU_PACKAGE.dmg" --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$MACOS_TEAM_ID" --wait --timeout 30m
+          # Stapling fails unless Apple accepted the file, whatever notarytool returned.
+          xcrun stapler staple "dist/$FUSEAU_PACKAGE.dmg"
+
+      - name: Check the file that ships
+        run: |
+          set -euo pipefail
+          dmg="dist/$FUSEAU_PACKAGE.dmg"
+          xcrun stapler validate "$dmg"
+          spctl --assess --type open --context context:primary-signature --verbose "$dmg"
+          # An accepted signature is not enough: it must name the expected team.
+          team() { codesign --display --verbose=2 "$1" 2>&1 | sed -n 's/^TeamIdentifier=//p'; }
+          [ "$(team "$dmg")" = "$MACOS_TEAM_ID" ] || { echo "The disk image is signed by an unexpected team: $(team "$dmg")" >&2; exit 1; }
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/shipped" "$dmg"
+          app="$RUNNER_TEMP/shipped/Fuseau.app"
+          codesign --verify --deep --strict "$app"
+          spctl --assess --type execute --verbose "$app"
+          [ "$(team "$app")" = "$MACOS_TEAM_ID" ] || { echo "The app is signed by an unexpected team: $(team "$app")" >&2; exit 1; }
+          hdiutil detach "$RUNNER_TEMP/shipped"
+          echo "Signed by team $MACOS_TEAM_ID and notarized"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fuseau-macOS
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
   publish:
     name: Publish the release
     # A run started by hand stops here: it rehearses the release.
     if: github.event_name == 'push'
-    needs: [build, sign]
+    needs: [build, sign, sign-macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -193,9 +305,9 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           cat > notes.md <<'NOTES'
-          The Windows build is signed. The macOS and Linux builds are unsigned.
+          The Windows program and the macOS disk image are signed. The Linux packages and the macOS tarball are unsigned.
 
-          - **macOS** (Apple Silicon): open the disk image and drag Fuseau to Applications. If macOS says the app is damaged or can’t be verified, and you trust the download, run `xattr -dr com.apple.quarantine /Applications/Fuseau.app`.
+          - **macOS** (Apple Silicon): open the disk image and drag Fuseau to Applications. The disk image is signed and notarized by Apple.
           - **Windows**: unpack the ZIP and run `fuseau.exe`. Its signature is listed under **Digital Signatures** in the file’s properties. SmartScreen may still ask for confirmation.
           - **Linux**: install the `.deb`, or unpack the tarball and run `fuseau`.
 

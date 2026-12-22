@@ -41,14 +41,14 @@ Look in `target/dist`. The portable ZIP or tarball contains the binary and notic
 
 ### Publishing on GitHub
 
-Choose an unused version, update `Cargo.toml` and `Cargo.lock`, and commit the tested revision before tagging it. Update any README notes about features available only from source. The Release workflow checks that the tag matches the manifest, tests, builds and packages on Windows, macOS and Linux, [signs the Windows program](#signing-the-windows-build), then creates a GitHub release with the packages and a `SHA256SUMS.txt`. The macOS and Linux builds are unsigned, and the unsigned MSIX is left out because it cannot be installed. The macOS build is for Apple Silicon.
+Choose an unused version, update `Cargo.toml` and `Cargo.lock`, and commit the tested revision before tagging it. Update any README notes about features available only from source. The Release workflow checks that the tag matches the manifest, tests, builds and packages on Windows, macOS and Linux, [signs the Windows program](#signing-the-windows-build), [signs and notarizes the macOS disk image](#signing-the-macos-build), then creates a GitHub release with the packages and a `SHA256SUMS.txt`. The Linux packages and the macOS tarball are unsigned, and the unsigned MSIX is left out because it cannot be installed. The macOS build is for Apple Silicon.
 
 ```sh
 version=$(cargo metadata --locked --no-deps --format-version 1 | python -c 'import json, sys; print(json.load(sys.stdin)["packages"][0]["version"])')
 git tag -a "v$version" -m "Fuseau $version" && git push origin "v$version"
 ```
 
-To publish a signed MSIX or a signed macOS build, build and sign it as described below and attach it to the release by hand.
+To publish a signed MSIX, build and sign it as described below and attach it to the release by hand.
 
 ### Signing the Windows build
 
@@ -76,6 +76,29 @@ If Azure rejects the sign-in, its message quotes the subject that GitHub present
 
 The two Azure actions in the job are pinned to commits. To update one, read its release notes, then change the commit and the version in its comment together.
 
+### Signing the macOS build
+
+The `sign-macos` job of the Release workflow takes the app out of the unsigned disk image, signs it with a Developer ID Application certificate, builds and signs a new disk image, has Apple notarize it and staples the ticket. Like the Windows job, it has no checkout and runs no tests or build scripts. It fails, and nothing is published, unless Gatekeeper accepts the result and both signatures name the expected team.
+
+Unlike the Windows setup, GitHub stores the signing key here. Environment secrets cannot be read back, but a workflow run on `main` or on a `v*` tag can use them, so anyone who can push to the repository could sign. Keep write access to yourself, and revoke the certificate and the password at Apple if the account is ever compromised.
+
+Set it up once, in the same `release` environment.
+
+1. Export the Developer ID Application identity, certificate and private key together, from Keychain Access as a `.p12` file with a strong password. Keep the file outside the repository and delete it afterwards.
+2. Add the secret `MACOS_CERTIFICATE` with the file in Base64 and `MACOS_CERTIFICATE_PASSWORD` with its password.
+3. Create an app-specific password for the workflow alone at [account.apple.com](https://account.apple.com). Add the secrets `APPLE_ID` and `APPLE_APP_PASSWORD`.
+4. Add the variable `MACOS_TEAM_ID` with the ten-character team identifier, as it appears in parentheses in the certificate’s name.
+
+```sh
+base64 -i FILE.p12 | gh secret set MACOS_CERTIFICATE --env release
+gh secret set MACOS_CERTIFICATE_PASSWORD --env release
+gh secret set APPLE_ID --env release
+gh secret set APPLE_APP_PASSWORD --env release
+gh variable set MACOS_TEAM_ID --env release --body TEAMID
+```
+
+To rehearse, run the Release workflow by hand from `main`, then download the `fuseau-macOS` artifact and run `spctl --assess --type open --context context:primary-signature --verbose FILE.dmg`. If Apple rejects a submission, `xcrun notarytool log ID` with the same sign-in gives the reasons. The certificate expires after five years: replace the two certificate secrets when it is renewed.
+
 ### Windows
 
 The portable ZIP works without installation. An unsigned MSIX is a packaging test. To produce a signed installer, use a trusted code-signing certificate from the current user’s personal store. Set `FUSEAU_PUBLISHER` to the certificate’s exact subject before packaging. From a Developer PowerShell with SignTool available, sign a copy using the certificate thumbprint and the timestamp URL supplied by the issuer.
@@ -98,6 +121,10 @@ Only distribute the verified file. See [Microsoft’s MSIX signing guide](https:
 
 ### macOS and Linux
 
-On macOS, set `FUSEAU_MAC_IDENTITY` to the installed Developer ID Application identity before running the packager. It signs and verifies the app inside the disk image. Submit the DMG with `xcrun notarytool submit FILE.dmg --keychain-profile PROFILE --wait`, check for acceptance, then run `xcrun stapler staple FILE.dmg` and `xcrun stapler validate FILE.dmg`. See [Apple’s notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow).
+The Release workflow signs the macOS disk image. To do the same on a Mac, set `FUSEAU_MAC_IDENTITY` to the installed Developer ID Application identity before running the packager, as `security find-identity -v -p codesigning` lists it. The packager signs and verifies the app, then the disk image around it. To notarize as well, store the credentials once with `xcrun notarytool store-credentials PROFILE` and set `FUSEAU_NOTARY_PROFILE` to that name. The packager then submits the disk image to Apple, waits, staples the ticket and checks the result with Gatekeeper. It fails if Apple rejects the file: `xcrun notarytool log ID --keychain-profile PROFILE` gives the reasons. The tarball stays unsigned. See [Apple’s notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow).
+
+```sh
+FUSEAU_MAC_IDENTITY="Developer ID Application: NAME (TEAMID)" FUSEAU_NOTARY_PROFILE=PROFILE python tools/package.py
+```
 
 On Linux, inspect the package with `dpkg-deb --contents FILE.deb`. Verify runtime dependencies, launch from the desktop menu and test removal on a disposable system. For direct downloads, sign checksums using the maintainer’s release key. Keep private keys and certificates outside the repository.

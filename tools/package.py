@@ -127,6 +127,9 @@ def macos(stage, out, version):
         CFBundleVersion=version, CFBundleShortVersionString=version,
     )))
     identity = os.getenv("FUSEAU_MAC_IDENTITY")
+    profile = os.getenv("FUSEAU_NOTARY_PROFILE")
+    if profile and not identity:
+        sys.exit("FUSEAU_NOTARY_PROFILE needs FUSEAU_MAC_IDENTITY: Apple notarizes signed files only")
     if identity:
         run("codesign", "--force", "--options", "runtime", "--timestamp", "--sign", identity, app)
         run("codesign", "--verify", "--strict", app)
@@ -134,6 +137,17 @@ def macos(stage, out, version):
     dmg = f"{out}.dmg" if identity else f"{out}-unsigned.dmg"
     run("hdiutil", "create", "-ov", "-volname", "Fuseau", "-srcfolder", disk, "-format", "UDZO", dmg)
     run("hdiutil", "verify", dmg)
+    if identity:
+        # The disk image carries its own signature, apart from the app inside.
+        run("codesign", "--force", "--timestamp", "--sign", identity, dmg)
+        run("codesign", "--verify", "--strict", dmg)
+    if profile:
+        run("xcrun", "notarytool", "submit", dmg, "--keychain-profile", profile, "--wait")
+        # Stapling fails unless Apple accepted the file, whatever notarytool returned.
+        run("xcrun", "stapler", "staple", dmg)
+        run("xcrun", "stapler", "validate", dmg)
+        run("spctl", "--assess", "--type", "open", "--context", "context:primary-signature",
+            "--verbose", dmg)
 
 
 def linux(stage, out, version, arch):
