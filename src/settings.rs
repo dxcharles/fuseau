@@ -161,6 +161,9 @@ pub struct Settings {
     /// Show quick styling controls over a watch after the pointer rests.
     #[serde(default)]
     pub hover_menu: bool,
+    /// Ask GitHub, at most once a day, whether a newer Fuseau is out.
+    #[serde(default = "yes")]
+    pub check_updates: bool,
     /// The most frames drawn in a second: one of `FRAME_RATES`.
     #[serde(default = "default_frame_rate")]
     pub frame_rate: u32,
@@ -254,6 +257,10 @@ fn version() -> u32 {
 
 fn default_theme() -> String {
     "graphite".into()
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn default_opacity() -> f32 {
@@ -393,6 +400,7 @@ impl Settings {
             title_bar: TitleBar::default(),
             full_menu: false,
             hover_menu: false,
+            check_updates: true,
             frame_rate: default_frame_rate(),
             scale: Scale::default(),
             window: None,
@@ -590,6 +598,7 @@ mod tests {
         assert_eq!(s.next_id(), 4);
         assert_eq!(s.lighting_softness, 0.5);
         assert!(!s.auto_hide && !s.full_menu && !s.hover_menu && !s.winding_crowns);
+        assert!(s.check_updates);
         assert_eq!(s.scale, Scale(100));
         assert!(!s.home_roulette && !s.watches[0].roulette);
         assert_eq!(

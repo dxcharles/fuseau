@@ -28,6 +28,7 @@ use crate::ui::fonts;
 use crate::ui::passes;
 use crate::ui::theme::{Palette, ThemeKind};
 use crate::ui::traced;
+use crate::update;
 
 mod case_picker;
 use case_picker::{CasePicker, CaseTarget, Part, case_swatches, with_custom};
@@ -48,6 +49,8 @@ const HOVER_GRACE: Duration = Duration::from_secs(1);
 /// Controls showing over a watch are put away once the pointer has sat
 /// still on it, untouched, for this long.
 const HOVER_IDLE: Duration = Duration::from_secs(5);
+/// How often a running Fuseau asks whether a newer release is out.
+const UPDATE_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The watch the pointer is resting on (or last rested on).
 #[derive(Debug, Clone, Copy)]
@@ -348,6 +351,10 @@ pub struct App {
     settings_open: bool,
     /// The menu row, when it hides itself.
     reveal: menu_bar::Reveal,
+    /// A release newer than this program, once GitHub has told of one.
+    update: Option<update::Version>,
+    /// When to ask again; None asks at the next frame.
+    update_due: Option<Instant>,
 }
 
 #[derive(Debug, Clone)]
@@ -462,6 +469,12 @@ pub enum Message {
     Pointer(Option<f32>),
     Undo,
     DismissToast,
+    /// Look for newer releases, or stop looking.
+    SetCheckUpdates(bool),
+    /// The answer: a release newer than this program, if there is one.
+    Released(Option<update::Version>),
+    /// Show one of Fuseau's own pages in the browser.
+    Open(&'static str),
 }
 
 impl App {
@@ -524,6 +537,8 @@ impl App {
             gpu: cfg!(not(test)) && crate::transparency::gpu(),
             settings_open: false,
             reveal: menu_bar::Reveal::new(Instant::now()),
+            update: None,
+            update_due: None,
         };
         app.rebuild();
         if read_only {
@@ -749,6 +764,22 @@ impl App {
             .map(Message::WindowSeen)
     }
 
+    /// Ask whether a newer release is out, when one day has gone by since
+    /// the last time. The answer waits on the network, so on a thread of
+    /// its own. Tests never ask.
+    fn check_release(&mut self, at: Instant) -> Task<Message> {
+        if !self.settings.check_updates || cfg!(test) || self.update_due.is_some_and(|due| at < due)
+        {
+            return Task::none();
+        }
+        self.update_due = Some(at + UPDATE_INTERVAL);
+        let (answer, found) = iced::futures::channel::oneshot::channel();
+        std::thread::spawn(move || answer.send(update::newer()));
+        // No answer and no newer release leave what was found before.
+        Task::future(async { found.await.ok().flatten() })
+            .and_then(|update| Task::done(Message::Released(Some(update))))
+    }
+
     /// The least time between two frames.
     fn frame(&self) -> Duration {
         Duration::from_secs(1) / self.frame_rate()
@@ -882,6 +913,7 @@ impl App {
                 | Message::SetFrameRate(_)
                 | Message::SetScale(_)
                 | Message::SetWindingCrowns(_)
+                | Message::SetCheckUpdates(_)
         ) && matches!(
             self.toast.as_ref().and_then(|t| t.undo.as_ref()),
             Some(Undo::Settings(_))
@@ -938,9 +970,11 @@ impl App {
                 if self.toast.as_ref().is_some_and(|t| at >= t.until) {
                     self.toast = None;
                 }
+                let check = self.check_release(at);
                 if look && let Some(id) = self.window {
-                    return self.look(id);
+                    return Task::batch([self.look(id), check]);
                 }
+                return check;
             }
             Message::EditCurrent => {
                 if self.search.is_none() && !self.settings_open && self.editing.is_none() {
@@ -1587,6 +1621,24 @@ impl App {
             Message::PointerDown => self.reveal.pressed(true),
             Message::Pointer(y) => self.menu_pointer(y),
             Message::DismissToast => self.toast = None,
+            Message::SetCheckUpdates(on) => {
+                self.settings.check_updates = on;
+                // Off forgets what was found; on asks at the next frame.
+                self.update = None;
+                self.update_due = None;
+                self.persist();
+            }
+            Message::Released(update) => {
+                // An answer can come back after the check was turned off.
+                if self.settings.check_updates {
+                    self.update = update;
+                }
+            }
+            Message::Open(url) => {
+                if !cfg!(test) {
+                    update::open(url);
+                }
+            }
         }
         #[cfg(windows)]
         if let Some(id) = self.window

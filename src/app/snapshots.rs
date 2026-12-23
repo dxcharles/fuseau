@@ -275,6 +275,53 @@ fn the_gear_opens_the_settings() {
     assert!(!app.settings_open);
 }
 
+/// The foot of the panel leads to Fuseau's page, and to a newer release
+/// once one is known. Turning the check off forgets it.
+#[test]
+fn the_settings_link_to_github_and_a_newer_release() {
+    let pages = |app: &App| {
+        let mut pages = Vec::new();
+        // Text heights differ between systems: look down the columns the
+        // link and the button are in.
+        for x in [1088., 1100., 1320.] {
+            for y in 150..225 {
+                let at = iced::Point::new(x, y as f32 * 4.);
+                let click = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+                for message in messages(app, at, click) {
+                    if let Message::Open(page) = message
+                        && !pages.contains(&page)
+                    {
+                        pages.push(page);
+                    }
+                }
+            }
+        }
+        pages
+    };
+    let mut app = scene();
+    let _ = app.update(Message::ToggleSettings);
+    assert_eq!(pages(&app), [crate::update::HOME]);
+    // Tests never ask the network, however long they run.
+    let start = app.last_frame;
+    run_frames(&mut app, start, 1);
+    assert_eq!((app.update, app.update_due), (None, None));
+    let newer = crate::update::Version::current().next();
+    let _ = app.update(Message::Released(Some(newer)));
+    assert_eq!(pages(&app), [crate::update::HOME, crate::update::LATEST]);
+    if std::env::var_os("FUSEAU_UPDATE_SNAPSHOTS").as_deref() == Some(std::ffi::OsStr::new("1")) {
+        render(&app, 1400, 900)
+            .save_png("target/settings-update.png")
+            .unwrap();
+    }
+    let _ = app.update(Message::SetCheckUpdates(false));
+    assert_eq!((app.update, pages(&app).len()), (None, 1));
+    // An answer already on its way is dropped too.
+    let _ = app.update(Message::Released(Some(newer)));
+    assert_eq!(app.update, None);
+    let _ = app.update(Message::ResetSettings);
+    assert!(app.settings.check_updates);
+}
+
 #[test]
 fn gear_lighting_slider_only_changes_ray_traced_light() {
     let mut app = scene();

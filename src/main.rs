@@ -11,6 +11,7 @@ mod solar;
 mod time;
 mod transparency;
 mod ui;
+mod update;
 
 use app::App;
 

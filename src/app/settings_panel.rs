@@ -295,6 +295,24 @@ impl App {
         } else {
             content
         };
+        let content = content.push(setting(
+            p,
+            "Check for updates",
+            switch(self.settings.check_updates, Message::SetCheckUpdates),
+        ));
+        let content = match self.update {
+            Some(update) => content.push(
+                row![
+                    text(format!("Fuseau {update} is available"))
+                        .size(13)
+                        .color(p.label),
+                    space::horizontal(),
+                    chip(p, "Download", Message::Open(update::LATEST)),
+                ]
+                .align_y(Center),
+            ),
+            None => content,
+        };
         // Last, and apart: it undoes everything above at once.
         let content = content.push(space().height(6)).push(
             row![
@@ -302,9 +320,12 @@ impl App {
                 text(concat!("Fuseau ", env!("CARGO_PKG_VERSION")))
                     .size(12)
                     .color(p.muted),
+                text("·").size(12).color(p.muted),
+                link(p, "GitHub", update::HOME),
                 space::horizontal(),
                 chip(p, "Reset shared settings", Message::ResetSettings),
             ]
+            .spacing(6)
             .align_y(Center),
         );
         let panel = container(scrollable(container(content).padding([18, 22])))
@@ -390,6 +411,22 @@ fn setting<'a>(
     ]
     .align_y(Center)
     .into()
+}
+
+/// A word that opens a page in the browser.
+fn link<'a>(p: Palette, label: &'a str, url: &'static str) -> Element<'a, Message> {
+    button(text(label).size(12))
+        .on_press(Message::Open(url))
+        .padding(0)
+        .style(move |_, status| button::Style {
+            text_color: if matches!(status, button::Status::Hovered) {
+                p.label
+            } else {
+                p.accent
+            },
+            ..button::Style::default()
+        })
+        .into()
 }
 
 pub(super) fn gear_button<'a>(
