@@ -1482,7 +1482,7 @@ fn editor_follows_reorder_and_escape_closes_one_layer() {
     let mut app = scene();
     let _ = app.update(Message::EditCurrent);
     let _ = app.update(Message::StepEditor(1));
-    let _ = app.update(Message::Move(1, 1));
+    let _ = app.update(Message::Move(Some(1), 1));
     assert_eq!(app.editing, Some(2));
     let _ = app.update(Message::OpenSearch(SearchMode::Change(1)));
     let _ = app.update(Message::CloseSearch);
@@ -1494,6 +1494,154 @@ fn editor_follows_reorder_and_escape_closes_one_layer() {
     let _ = render(&app, 1024, 740);
     let _ = app.update(Message::CloseSearch);
     assert_eq!(app.editing, None);
+}
+
+/// The home watch is carried, stepped and kept in place like any other.
+#[test]
+fn the_home_watch_moves_within_the_grid() {
+    let mut app = scene();
+    let shown = |app: &App| app.shown().map(|(_, w)| w.id).collect::<Vec<_>>();
+    assert_eq!(shown(&app)[..3], [None, Some(1), Some(2)]);
+    // A press on it picks it up, as on any watch.
+    let press = messages(
+        &app,
+        iced::Point::new(200., 240.),
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+    );
+    assert!(press.iter().any(|m| matches!(m, Message::DragStart(None))));
+    // Carried onto the third watch, it takes that place.
+    let _ = app.update(Message::DragStart(None));
+    let _ = app.update(Message::DragOver(Some(2)));
+    assert_eq!(shown(&app)[..4], [Some(1), Some(2), None, Some(3)]);
+    // Escape puts it back; a release keeps it.
+    let _ = app.update(Message::CancelDrag);
+    assert_eq!((shown(&app)[0], app.settings.home_slot), (None, 0));
+    let _ = app.update(Message::DragStart(None));
+    let _ = app.update(Message::DragOver(Some(2)));
+    let _ = app.update(Message::DragEnd);
+    assert_eq!((app.settings.home_slot, app.editing), (2, None));
+    // Another watch carried onto it takes its place.
+    let _ = app.update(Message::DragStart(Some(5)));
+    let _ = app.update(Message::DragOver(None));
+    let _ = app.update(Message::DragEnd);
+    assert_eq!(shown(&app)[..4], [Some(1), Some(2), Some(5), None]);
+    // The chips step it one place at a time, and stop at the ends.
+    let _ = app.update(Message::Move(None, -1));
+    assert_eq!(shown(&app)[..4], [Some(1), Some(2), None, Some(5)]);
+    for _ in 0..20 {
+        let _ = app.update(Message::Move(None, 1));
+    }
+    assert_eq!(shown(&app).last(), Some(&None));
+    assert_eq!(app.settings.home_slot, app.watches.len());
+    for _ in 0..8 {
+        let _ = app.update(Message::Move(None, -1));
+    }
+    assert_eq!(shown(&app)[..3], [Some(1), None, Some(2)]);
+    // It keeps its neighbours when a watch before it goes, and Undo puts
+    // both back where they were.
+    let _ = app.update(Message::Remove(1));
+    assert_eq!(shown(&app)[..2], [None, Some(2)]);
+    let _ = app.update(Message::Undo);
+    assert_eq!(shown(&app)[..3], [Some(1), None, Some(2)]);
+    // With the pointer on none, the editor opens on the first watch shown.
+    // It steps in the grid's order.
+    app.hover = None;
+    let _ = app.update(Message::EditCurrent);
+    assert_eq!(app.editing, Some(1));
+    let _ = app.update(Message::StepEditor(1));
+    assert_eq!(app.editing, Some(0));
+    let _ = app.update(Message::StepEditor(1));
+    assert_eq!(app.editing, Some(2));
+    let _ = app.update(Message::Done);
+    // The place survives a rebuild, a reset of the shared settings and
+    // the file; a file that says too much puts it last.
+    let _ = app.update(Message::ResetSettings);
+    assert_eq!(shown(&app)[..2], [Some(1), None]);
+    let saved: Settings = ron::from_str(&ron::to_string(&app.settings).unwrap()).unwrap();
+    assert_eq!(saved.home_slot, 1);
+    app.settings.home_slot = 99;
+    app.rebuild();
+    assert_eq!(shown(&app).last(), Some(&None));
+    let _ = render(&app, 1400, 900);
+}
+
+/// A watch in hand follows the pointer over a grid whose places show, and
+/// the grid scrolls when it is held near the top or the bottom.
+#[test]
+fn a_carried_watch_follows_the_pointer_over_the_grid() {
+    let mut app = scene();
+    let _ = render(&app, 1800, 890);
+    let frames = |app: &mut App, count: u32| {
+        for _ in 0..count {
+            let at = app.last_frame + Duration::from_millis(16);
+            let _ = app.update(Message::Frame(at));
+        }
+    };
+    // Pressed, it is not yet in hand: nothing shows.
+    let _ = app.update(Message::DragStart(Some(2)));
+    frames(&mut app, 3);
+    assert!(app.carried().is_none() && app.slots == 0.0 && !app.slots_moving());
+    // Carried off, the places come into view over a few frames, and each
+    // of them is drawn as soon as it is due.
+    let _ = app.update(Message::DragOver(Some(6)));
+    assert_eq!(app.carried().and_then(|w| w.id), Some(2));
+    assert!(app.slots_moving());
+    assert_eq!(app.next_frame(), app.frame_due);
+    frames(&mut app, 3);
+    assert!(app.slots > 0.0 && app.slots < 1.0);
+    frames(&mut app, 12);
+    assert!(app.slots == 1.0 && !app.slots_moving());
+    // The pointer is followed across the window, by mouse or by finger.
+    let at = iced::Point::new(700., 520.);
+    let moved = on_drag(
+        Event::Mouse(mouse::Event::CursorMoved { position: at }),
+        event::Status::Ignored,
+        window::Id::unique(),
+    );
+    assert!(matches!(moved, Some(Message::DragAt(p)) if p == at));
+    let finger = on_drag(
+        Event::Touch(iced::touch::Event::FingerMoved {
+            id: iced::touch::Finger(1),
+            position: at,
+        }),
+        event::Status::Ignored,
+        window::Id::unique(),
+    );
+    assert!(matches!(finger, Some(Message::DragAt(_))));
+    let _ = app.update(moved.unwrap());
+    // The watch drawn under the pointer leaves it to the grid beneath:
+    // the place the pointer comes over still hears of it.
+    let over = messages(
+        &app,
+        iced::Point::new(900., 240.),
+        Event::Mouse(mouse::Event::CursorMoved {
+            position: iced::Point::new(900., 240.),
+        }),
+    );
+    assert!(over.iter().any(|m| matches!(m, Message::DragOver(Some(_)))));
+    // The places show only as far as they have come into view.
+    let carried = render(&app, 1800, 890);
+    app.slots = 0.0;
+    assert!(changed(&carried, &render(&app, 1800, 890), 0, 60, 1800, 830) > 5000);
+    app.slots = 1.0;
+    // In the middle of the grid it stays put; near an edge it scrolls,
+    // faster the nearer, and that keeps the frames coming.
+    assert_eq!(app.edge_scroll(), 0.0);
+    let _ = app.update(Message::DragAt(iced::Point::new(700., 880.)));
+    let slow = app.edge_scroll();
+    let _ = app.update(Message::DragAt(iced::Point::new(700., 889.)));
+    assert!(slow > 0.0 && app.edge_scroll() > slow);
+    assert_eq!(app.next_frame(), app.frame_due);
+    let _ = app.update(Message::DragAt(iced::Point::new(700., 90.)));
+    assert!(app.edge_scroll() < 0.0);
+    // Put down, the watch is where it was carried and the places go.
+    let _ = app.update(Message::DragAt(at));
+    let _ = app.update(Message::DragEnd);
+    assert!(app.carried().is_none() && app.slots_moving());
+    assert_eq!(app.edge_scroll(), 0.0);
+    frames(&mut app, 20);
+    assert!(app.slots == 0.0 && !app.slots_moving());
+    assert_eq!(app.watches[5].id, Some(2));
 }
 
 #[test]

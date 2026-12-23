@@ -79,6 +79,10 @@ pub struct Settings {
     pub home: Option<City>,
     #[serde(default)]
     pub watches: Vec<WatchConfig>,
+    /// How many of those watches come before the home watch in the grid:
+    /// 0 puts it first.
+    #[serde(default)]
+    pub home_slot: usize,
     /// Face for every watch without its own override.
     #[serde(default = "default_face")]
     pub face: String,
@@ -374,6 +378,7 @@ impl Settings {
             version: version(),
             home: None,
             watches,
+            home_slot: 0,
             face: default_face(),
             home_face: None,
             size: WatchSize::default(),
@@ -464,6 +469,7 @@ impl Settings {
         *self = Self {
             home: self.home.take(),
             watches: std::mem::take(&mut self.watches),
+            home_slot: self.home_slot,
             home_face: self.home_face.take(),
             home_case: self.home_case.take(),
             home_hands: self.home_hands.take(),
@@ -607,6 +613,7 @@ mod tests {
         );
         assert_eq!(s.window_size(), DEFAULT_WINDOW);
         assert_eq!((s.corner(), s.window_maximized), (None, false));
+        assert_eq!(s.home_slot, 0);
     }
 
     #[test]

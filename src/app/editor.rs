@@ -149,13 +149,15 @@ impl App {
     pub(super) fn hover_controls<'a>(&self, w: &Watch, index: usize) -> Element<'a, Message> {
         let p = self.palette();
         let mut actions = row![chip(p, "Edit", Message::Edit(index))].spacing(4);
+        // Every watch can move within the grid, the home watch too.
+        let at = self.shown().position(|(i, _)| i == index).unwrap_or(0);
+        if at > 0 {
+            actions = actions.push(chip(p, "‹", Message::Move(w.id, -1)));
+        }
+        if at < self.watches.len() {
+            actions = actions.push(chip(p, "›", Message::Move(w.id, 1)));
+        }
         if let Some(id) = w.id {
-            if index > 1 {
-                actions = actions.push(chip(p, "‹", Message::Move(id, -1)));
-            }
-            if index < self.watches.len() {
-                actions = actions.push(chip(p, "›", Message::Move(id, 1)));
-            }
             actions = actions.push(chip(p, "×", Message::Remove(id)));
         } else {
             actions = actions.push(chip(

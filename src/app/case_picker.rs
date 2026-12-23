@@ -214,8 +214,8 @@ impl CasePicker {
 
 impl App {
     pub(super) fn picker_watch(&self, target: CaseTarget) -> &Watch {
-        std::iter::once(&self.home)
-            .chain(&self.watches)
+        self.shown()
+            .map(|(_, w)| w)
             .find(|w| target.includes(w.id))
             .unwrap_or(&self.home)
     }

@@ -237,15 +237,28 @@ struct Search {
 /// the editor. Once the pointer has moved it is a drag, which carries the
 /// watch to a new place in the grid.
 struct Drag {
-    /// None: the home watch, which stays first and is never carried.
+    /// None: the home watch.
     id: Option<u64>,
     /// Order before the drag, restored if it is cancelled.
-    original: Vec<u64>,
+    original: Vec<Option<u64>>,
     /// Where on the watch the press landed, once the pointer has told.
     origin: Option<iced::Point>,
     /// The pointer has moved too far for a click: the watch is in hand.
     lifted: bool,
+    /// Where the pointer is in the window, to draw the watch in hand there.
+    at: Option<iced::Point>,
 }
+
+/// How long the grid's places take to show once a watch is picked up, and
+/// to go once it is put down.
+const SLOTS_IN: Duration = Duration::from_millis(120);
+const SLOTS_OUT: Duration = Duration::from_millis(200);
+/// The watch in hand is drawn this much smaller than the ones in the grid.
+const IN_HAND: f32 = 0.82;
+/// Carrying a watch this close to the top or bottom of the grid scrolls it,
+/// at up to this many pixels a second.
+const SCROLL_EDGE: f32 = 56.0;
+const SCROLL_SPEED: f32 = 900.0;
 
 /// How far the pointer may slip between press and release for a click
 /// still to be one. A finger pressing on a trackpad rarely holds still.
@@ -254,7 +267,8 @@ const DRAG_SLOP: f32 = 6.0;
 /// What a toast's Undo puts back.
 enum Undo {
     /// A removed watch, at its position.
-    Watch(usize, Box<WatchConfig>),
+    /// A removed watch: where it was, and where the home watch was then.
+    Watch(usize, Box<WatchConfig>, usize),
     /// The settings as they were before a reset.
     Settings(Box<Settings>),
     Shared(SharedField, Box<Settings>),
@@ -332,6 +346,11 @@ pub struct App {
     search: Option<Search>,
     toast: Option<Toast>,
     drag: Option<Drag>,
+    /// How far the grid's places have come into view while a watch is
+    /// carried, 0..=1.
+    slots: f32,
+    /// The window's size as last laid out, to scroll a drag near its edge.
+    laid_out: std::cell::Cell<iced::Size>,
     /// Index zero represents home. Move operations follow the edited watch.
     editing: Option<usize>,
     case_picker: Option<CasePicker>,
@@ -367,7 +386,7 @@ pub enum Message {
     SearchSubmit,
     Pick(usize),
     Remove(u64),
-    Move(u64, i32),
+    Move(Option<u64>, i32),
     /// Pointer pressed on a watch (None: the home watch). It becomes a
     /// drag if the pointer moves, and is a click otherwise.
     DragStart(Option<u64>),
@@ -382,6 +401,8 @@ pub enum Message {
     /// Left button released anywhere.
     DragEnd,
     CancelDrag,
+    /// Where in the window the pointer is, while a watch is pressed.
+    DragAt(iced::Point),
     Edit(usize),
     EditCurrent,
     Done,
@@ -524,6 +545,8 @@ impl App {
             search: None,
             toast: None,
             drag: None,
+            slots: 0.0,
+            laid_out: std::cell::Cell::new(iced::Size::ZERO),
             editing: None,
             case_picker: None,
             preview: canvas::Cache::new(),
@@ -630,8 +653,89 @@ impl App {
     fn cancel_drag(&mut self) {
         self.reveal.pressed(false);
         if let Some(drag) = self.drag.take() {
-            self.reorder(&drag.original);
+            self.set_order(&drag.original);
         }
+    }
+
+    /// The watch in hand, once the pointer has carried it off.
+    fn carried(&self) -> Option<&Watch> {
+        let drag = self.drag.as_ref().filter(|d| d.lifted)?;
+        std::iter::once(&self.home)
+            .chain(&self.watches)
+            .find(|w| w.id == drag.id)
+    }
+
+    /// Whether the grid's places are still coming into view or going.
+    fn slots_moving(&self) -> bool {
+        self.slots != if self.carried().is_some() { 1.0 } else { 0.0 }
+    }
+
+    /// Where a carried watch is in the window, and how fast that scrolls
+    /// the grid: pixels a second, downwards if positive.
+    fn edge_scroll(&self) -> f32 {
+        let Some(at) = self.drag.as_ref().filter(|d| d.lifted).and_then(|d| d.at) else {
+            return 0.0;
+        };
+        let height = self.laid_out.get().height;
+        let top = {
+            let state = self.title.lock().unwrap();
+            state.layout.map_or(state.menu_height, |bar| bar.total())
+        };
+        let near = |edge: f32| (1.0 - edge / SCROLL_EDGE).clamp(0.0, 1.0);
+        (near(height - at.y) - near(at.y - top)) * SCROLL_SPEED
+    }
+
+    /// One frame of carrying a watch: the grid's places come into view or
+    /// go, and the grid scrolls while the watch is held near its edge.
+    fn carry(&mut self, elapsed: Duration) -> Task<Message> {
+        let shown = self.carried().is_some();
+        if self.title.lock().unwrap().reduced_motion {
+            self.slots = if shown { 1.0 } else { 0.0 };
+        } else {
+            // The app may have slept since the last frame: start gently.
+            let elapsed = elapsed.min(Duration::from_millis(32)).as_secs_f32();
+            let by = elapsed / if shown { SLOTS_IN } else { SLOTS_OUT }.as_secs_f32();
+            self.slots = (self.slots + if shown { by } else { -by }).clamp(0.0, 1.0);
+        }
+        let speed = self.edge_scroll();
+        if speed == 0.0 {
+            return Task::none();
+        }
+        let y = speed * elapsed.min(Duration::from_millis(50)).as_secs_f32();
+        iced::widget::operation::scroll_by(
+            "watches",
+            iced::widget::scrollable::AbsoluteOffset { x: 0.0, y },
+        )
+    }
+
+    /// The grid's order: each watch's id, and None for the home watch.
+    fn order(&self) -> Vec<Option<u64>> {
+        let mut order: Vec<_> = self.settings.watches.iter().map(|w| Some(w.id)).collect();
+        order.insert(self.settings.home_slot.min(order.len()), None);
+        order
+    }
+
+    /// Puts the grid in `order`, without rebuilding the watches.
+    fn set_order(&mut self, order: &[Option<u64>]) {
+        let ids: Vec<u64> = order.iter().flatten().copied().collect();
+        self.reorder(&ids);
+        self.settings.home_slot = order.iter().position(Option::is_none).unwrap_or(0);
+    }
+
+    /// The watches as the grid shows them, each with the index the editor
+    /// knows it by: 0 for the home watch, then the others in their order.
+    fn shown(&self) -> std::vec::IntoIter<(usize, &Watch)> {
+        // A watch whose zone can't be read is in the settings but not here.
+        let slot = self.settings.home_slot.min(self.settings.watches.len());
+        let before = &self.settings.watches[..slot];
+        let slot = self
+            .watches
+            .iter()
+            .filter(|w| before.iter().any(|b| Some(b.id) == w.id))
+            .count();
+        let mut shown: Vec<_> = (1..).zip(&self.watches).collect();
+        shown.insert(slot, (0, &self.home));
+        shown.into_iter()
     }
 
     fn rebuild(&mut self) {
@@ -859,6 +963,7 @@ impl App {
                 }
                 Message::Frame(_)
                 | Message::Pointer(_)
+                | Message::DragAt(_)
                 | Message::FocusTitle(_)
                 | Message::WindowMoved(..)
                 | Message::WindowSeen(_) => {}
@@ -892,6 +997,7 @@ impl App {
                     | Message::Stir(..)
                     | Message::Leave(_)
                     | Message::DragOver(_)
+                    | Message::DragAt(_)
                     | Message::WindowSeen(_)
             )
         {
@@ -922,7 +1028,8 @@ impl App {
         }
         match message {
             Message::Frame(at) => {
-                self.slide_menu(at, at.saturating_duration_since(self.last_frame));
+                let elapsed = at.saturating_duration_since(self.last_frame);
+                self.slide_menu(at, elapsed);
                 self.last_frame = at;
                 // Keep to a steady timeline, so that the delay in waking
                 // for each frame does not add up; start afresh when late.
@@ -970,19 +1077,22 @@ impl App {
                 if self.toast.as_ref().is_some_and(|t| at >= t.until) {
                     self.toast = None;
                 }
+                let scroll = self.carry(elapsed);
                 let check = self.check_release(at);
                 if look && let Some(id) = self.window {
-                    return Task::batch([self.look(id), check]);
+                    return Task::batch([self.look(id), check, scroll]);
                 }
-                return check;
+                return Task::batch([check, scroll]);
             }
             Message::EditCurrent => {
                 if self.search.is_none() && !self.settings_open && self.editing.is_none() {
-                    let index = self
-                        .hover
-                        .filter(|h| h.left.is_none())
-                        .and_then(|h| self.watches.iter().position(|w| w.id == h.id))
-                        .map_or(0, |i| i + 1);
+                    // The watch under the pointer, or the first in the grid.
+                    let index = match self.hover.filter(|h| h.left.is_none()) {
+                        Some(h) => self.shown().find(|(_, w)| w.id == h.id),
+                        None => None,
+                    }
+                    .or_else(|| self.shown().next())
+                    .map_or(0, |(index, _)| index);
                     return self.update(Message::Edit(index));
                 }
             }
@@ -997,8 +1107,11 @@ impl App {
                 if let Some(index) = self.editing
                     && self.search.is_none()
                 {
-                    let count = self.watches.len() as i32 + 1;
-                    self.editing = Some((index as i32 + delta).rem_euclid(count) as usize);
+                    // Through the grid's order, which the home watch is in.
+                    let shown: Vec<usize> = self.shown().map(|(index, _)| index).collect();
+                    let at = shown.iter().position(|&i| i == index).unwrap_or(0) as i32;
+                    let next = (at + delta).rem_euclid(shown.len() as i32) as usize;
+                    self.editing = Some(shown[next]);
                 }
             }
             Message::Done => {
@@ -1059,8 +1172,11 @@ impl App {
                         .filter(|(over, _)| *over == id)
                         .map(|(_, at)| at),
                     lifted: false,
-                    original: self.settings.watches.iter().map(|w| w.id).collect(),
+                    original: self.order(),
+                    at: None,
                 });
+                // The watch in hand is drawn from the editor's cache.
+                self.preview.clear();
             }
             Message::Stir(id, at) => {
                 self.pointer = Some((id, at));
@@ -1090,17 +1206,21 @@ impl App {
                 self.hover = Some(Hover::enter(self.hover, target, self.last_frame));
                 if let Some(drag) = self.drag.as_mut().filter(|d| d.id != target) {
                     drag.lifted = true;
-                    let order: Vec<u64> = self.settings.watches.iter().map(|w| w.id).collect();
-                    if let Some(order) = drag.id.and_then(|id| drag_order(&order, id, target)) {
-                        self.reorder(&order);
+                    let id = drag.id;
+                    if let Some(order) = drag_order(&self.order(), id, target) {
+                        self.set_order(&order);
                     }
+                }
+            }
+            Message::DragAt(at) => {
+                if let Some(drag) = &mut self.drag {
+                    drag.at = Some(at);
                 }
             }
             Message::DragEnd => {
                 self.reveal.pressed(false);
                 if let Some(drag) = self.drag.take() {
-                    let now: Vec<u64> = self.settings.watches.iter().map(|w| w.id).collect();
-                    if now != drag.original {
+                    if self.order() != drag.original {
                         self.persist();
                     } else if !drag.lifted
                         && self
@@ -1158,9 +1278,14 @@ impl App {
                 self.editing = None;
                 if let Some(idx) = self.settings.watches.iter().position(|w| w.id == id) {
                     let removed = self.settings.watches.remove(idx);
+                    // The home watch keeps its neighbours.
+                    let slot = self.settings.home_slot;
+                    if idx < slot {
+                        self.settings.home_slot = slot - 1;
+                    }
                     self.toast = Some(Toast {
                         message: format!("Removed {}", removed.city.name),
-                        undo: Some(Undo::Watch(idx, Box::new(removed))),
+                        undo: Some(Undo::Watch(idx, Box::new(removed), slot)),
                         until: self.last_frame + TOAST_DURATION,
                     });
                     self.persist();
@@ -1168,9 +1293,10 @@ impl App {
                 }
             }
             Message::Undo => match self.toast.take().and_then(|toast| toast.undo) {
-                Some(Undo::Watch(idx, config)) => {
+                Some(Undo::Watch(idx, config, slot)) => {
                     let idx = idx.min(self.settings.watches.len());
                     self.settings.watches.insert(idx, *config);
+                    self.settings.home_slot = slot.min(self.settings.watches.len());
                     self.persist();
                     self.rebuild();
                 }
@@ -1185,19 +1311,19 @@ impl App {
                 None => {}
             },
             Message::Move(id, delta) => {
-                let list = &mut self.settings.watches;
-                if let Some(i) = list.iter().position(|w| w.id == id) {
+                let mut order = self.order();
+                if let Some(i) = order.iter().position(|&w| w == id) {
                     let j = i as i32 + delta;
-                    if (0..list.len() as i32).contains(&j) {
-                        list.swap(i, j as usize);
+                    if (0..order.len() as i32).contains(&j) {
+                        order.swap(i, j as usize);
+                        self.set_order(&order);
                         self.persist();
                         self.rebuild();
                         if self.editing.is_some() {
-                            self.editing = self
-                                .watches
-                                .iter()
-                                .position(|w| w.id == Some(id))
-                                .map(|i| i + 1);
+                            self.editing = match id {
+                                None => Some(0),
+                                id => self.watches.iter().position(|w| w.id == id).map(|i| i + 1),
+                            };
                         }
                     }
                 }
@@ -1704,6 +1830,13 @@ impl App {
             } else {
                 Subscription::none()
             },
+            // The watches know the pointer only while it is on them: one
+            // in hand follows it everywhere.
+            if self.drag.is_some() {
+                event::listen_with(on_drag)
+            } else {
+                Subscription::none()
+            },
         ])
     }
 
@@ -1734,6 +1867,7 @@ impl App {
     }
 
     fn layout<'a>(&'a self, bounds: iced::Size) -> Element<'a, Message> {
+        self.laid_out.set(bounds);
         let p = self.palette();
         let grid_background = Color {
             a: self.opacity(),
@@ -1746,10 +1880,7 @@ impl App {
             .size
             .pixels()
             .min((bounds.width - 82.).max(1.));
-        let cards = std::iter::once(&self.home)
-            .chain(&self.watches)
-            .enumerate()
-            .map(|(i, w)| self.card(w, i, side));
+        let cards = self.shown().map(|(i, w)| self.card(w, i, side));
         let grid = row(cards).spacing(20).wrap();
 
         // A row that hides itself floats over the watches instead, so they
@@ -1864,9 +1995,22 @@ impl App {
             Some(content) => content,
             None => space().into(),
         };
+        // The watch in hand, under the pointer and over the grid. It takes
+        // no part in the pointer's dealings with the watches beneath.
+        let in_hand: Element<'a, Message> = match (self.carried(), self.drag.as_ref()) {
+            (Some(w), Some(Drag { at: Some(at), .. })) => {
+                let size = side * IN_HAND;
+                iced::widget::pin(self.in_hand_view(w, size))
+                    .x(at.x - size / 2.0)
+                    .y(at.y - size / 2.0)
+                    .into()
+            }
+            _ => space().into(),
+        };
         stack![
             main,
             menu,
+            in_hand,
             layer(self.editing.map(|index| self.editor_view(index, usable))),
             settings.unwrap_or_else(|| space().into()),
             layer(toast),
@@ -1932,6 +2076,24 @@ impl App {
             ),
             None => passes::canvas(face),
         }
+    }
+
+    /// The watch in hand: the dial and its case alone, drawn whole on the
+    /// canvas whatever lights the grid, and never the one that keeps time
+    /// for the others.
+    fn in_hand_view<'a>(&'a self, w: &'a Watch, size: f32) -> Element<'a, Message> {
+        canvas(WatchFace {
+            tick: None::<(Instant, fn(Instant) -> Message)>,
+            kind: w.face,
+            dial: &self.preview,
+            ctx: Context {
+                traced: false,
+                ..self.context(w)
+            },
+        })
+        .width(size)
+        .height(size)
+        .into()
     }
 
     fn watch_view<'a>(&'a self, w: &'a Watch, size: f32, preview: bool) -> Element<'a, Message> {
@@ -2004,44 +2166,73 @@ impl App {
         let base = self.watch_view(w, side, false);
         // A press is only a drag once the pointer has moved.
         let carried = self.drag.as_ref().filter(|d| d.lifted).map(|d| d.id);
-        let lifted = carried.is_some_and(|carried| carried.is_some() && carried == id)
-            || self.added.is_some_and(|(id, _)| Some(id) == w.id);
-        // The watch being carried is outlined where it will land.
-        let base = container(base).padding(8).style(move |_| container::Style {
-            background: (lifted && passes::drawing(passes::GROUND)).then(|| {
-                Color {
-                    a: 0.10,
-                    ..p.accent
-                }
-                .into()
-            }),
-            border: Border {
-                radius: 18.0.into(),
-                width: if lifted && passes::drawing(passes::GROUND) {
-                    1.5
-                } else {
-                    0.0
+        let lifted = carried == Some(id) || self.added.is_some_and(|(id, _)| Some(id) == w.id);
+        // While a watch is carried every place in the grid shows, faintly,
+        // and the one it will land in is outlined.
+        let slots = self.slots;
+        let base = container(base).padding(8).style(move |_| {
+            let ground = passes::drawing(passes::GROUND);
+            container::Style {
+                background: (lifted && ground).then(|| {
+                    Color {
+                        a: 0.10,
+                        ..p.accent
+                    }
+                    .into()
+                }),
+                border: Border {
+                    radius: 18.0.into(),
+                    width: match (ground, lifted) {
+                        (true, true) => 1.5,
+                        (true, false) if slots > 0.0 => 1.0,
+                        _ => 0.0,
+                    },
+                    color: Color {
+                        a: if lifted { 0.7 } else { 0.22 * slots },
+                        ..p.accent
+                    },
                 },
-                color: Color { a: 0.7, ..p.accent },
-            },
-            ..Default::default()
+                ..Default::default()
+            }
         });
+        // The watch in hand has left its place: what stays there is dim.
+        let in_hand = carried == Some(id);
+        let base: Element<'a, Message> = if in_hand {
+            let veil = Color {
+                a: 0.62 * slots,
+                ..p.background
+            };
+            stack![
+                base,
+                passes::only(
+                    passes::OVER,
+                    // Square, and just inside the outline's round corners:
+                    // the CPU renderer fills a plain rectangle far faster.
+                    container(
+                        container(space())
+                            .width(Fill)
+                            .height(Fill)
+                            .style(move |_| container::background(veil))
+                    )
+                    .padding(6)
+                )
+            ]
+            .into()
+        } else {
+            base.into()
+        };
 
         // Press and move to pick a watch up; entering another while carrying
-        // moves it there. Press and release in place to edit it. The home
-        // watch stays first: it can be clicked, not carried.
+        // moves it there. Press and release in place to edit it.
         let mut area = mouse_area(base)
             .on_enter(Message::DragOver(w.id))
             .on_move(move |at| Message::Stir(id, at))
             .on_exit(Message::Leave(w.id));
-        area = match (carried, id) {
-            (Some(_), _) => area.interaction(mouse::Interaction::Grabbing),
-            (None, Some(_)) => area
+        area = match carried {
+            Some(_) => area.interaction(mouse::Interaction::Grabbing),
+            None => area
                 .on_press(Message::DragStart(id))
                 .interaction(mouse::Interaction::Grab),
-            (None, None) => area
-                .on_press(Message::DragStart(None))
-                .interaction(mouse::Interaction::Pointer),
         };
 
         // Hide the controls while dragging so they don't flicker across.
@@ -2080,6 +2271,9 @@ impl App {
     /// however fast the display refreshes.
     fn next_frame(&self) -> Instant {
         if self.editing.is_none() && self.menu_sliding() {
+            return self.frame_due;
+        }
+        if self.slots_moving() || self.edge_scroll() != 0.0 {
             return self.frame_due;
         }
         let mut visible = std::iter::once(&self.home)
@@ -2314,15 +2508,16 @@ impl App {
     }
 }
 
-/// The watch order after carrying `id` onto `target` (None: the pinned home
-/// watch, i.e. the front). The carried watch takes the target's place and
-/// the ones in between shift over. None if nothing changes.
-fn drag_order(order: &[u64], id: u64, target: Option<u64>) -> Option<Vec<u64>> {
+/// The grid's order after carrying `id` onto `target` (None: the home
+/// watch, either way). The carried watch takes the target's place and the
+/// ones in between shift over. None if nothing changes.
+fn drag_order(
+    order: &[Option<u64>],
+    id: Option<u64>,
+    target: Option<u64>,
+) -> Option<Vec<Option<u64>>> {
     let from = order.iter().position(|&w| w == id)?;
-    let to = match target {
-        None => 0,
-        Some(t) => order.iter().position(|&w| w == t)?,
-    };
+    let to = order.iter().position(|&w| w == target)?;
     if from == to {
         return None;
     }
@@ -2385,6 +2580,18 @@ fn window_seen(
             })
         })
     })
+}
+
+/// Where the pointer or the finger is, while a watch is pressed.
+fn on_drag(event: Event, _: event::Status, _: window::Id) -> Option<Message> {
+    match event {
+        Event::Mouse(mouse::Event::CursorMoved { position })
+        | Event::Touch(
+            iced::touch::Event::FingerPressed { position, .. }
+            | iced::touch::Event::FingerMoved { position, .. },
+        ) => Some(Message::DragAt(position)),
+        _ => None,
+    }
 }
 
 /// Listen for Escape even in a focused input. Let inputs handle Enter first.
@@ -2888,22 +3095,43 @@ where
 mod tests {
     use super::drag_order;
 
+    /// The home watch (None) first, then watches 1 to `n`.
+    fn grid(n: u64) -> Vec<Option<u64>> {
+        std::iter::once(None).chain((1..=n).map(Some)).collect()
+    }
+
     #[test]
     fn dragging_forward_and_back() {
-        let order = [1, 2, 3, 4];
-        assert_eq!(drag_order(&order, 1, Some(3)), Some(vec![2, 3, 1, 4]));
-        assert_eq!(drag_order(&order, 4, Some(2)), Some(vec![1, 4, 2, 3]));
-        // Onto the home watch: to the front.
-        assert_eq!(drag_order(&order, 3, None), Some(vec![3, 1, 2, 4]));
+        let order = grid(4);
+        let moved = |id, target| drag_order(&order, id, target).unwrap();
+        assert_eq!(
+            moved(Some(1), Some(3)),
+            [None, Some(2), Some(3), Some(1), Some(4)]
+        );
+        assert_eq!(
+            moved(Some(4), Some(2)),
+            [None, Some(1), Some(4), Some(2), Some(3)]
+        );
+        // Onto the home watch: it takes that place, and the home watch
+        // moves over like any other.
+        assert_eq!(
+            moved(Some(3), None),
+            [Some(3), None, Some(1), Some(2), Some(4)]
+        );
+        // The home watch is carried like any other.
+        assert_eq!(
+            moved(None, Some(2)),
+            [Some(1), Some(2), None, Some(3), Some(4)]
+        );
     }
 
     #[test]
     fn no_change_cases() {
-        let order = [1, 2, 3];
-        assert_eq!(drag_order(&order, 2, Some(2)), None);
-        assert_eq!(drag_order(&order, 1, None), None);
-        assert_eq!(drag_order(&order, 9, Some(1)), None); // removed meanwhile
-        assert_eq!(drag_order(&order, 1, Some(9)), None);
+        let order = grid(3);
+        assert_eq!(drag_order(&order, Some(2), Some(2)), None);
+        assert_eq!(drag_order(&order, None, None), None);
+        assert_eq!(drag_order(&order, Some(9), Some(1)), None); // removed meanwhile
+        assert_eq!(drag_order(&order, Some(1), Some(9)), None);
     }
 
     #[test]
@@ -3005,9 +3233,9 @@ mod tests {
     /// Hovering back over the slot it came from undoes the move.
     #[test]
     fn hovering_back_restores() {
-        let start = [1, 2, 3, 4];
-        let over = drag_order(&start, 2, Some(4)).unwrap(); // [1, 3, 4, 2]
-        assert_eq!(drag_order(&over, 2, Some(3)), Some(start.to_vec()));
+        let start = grid(4);
+        let over = drag_order(&start, Some(2), Some(4)).unwrap(); // [home, 1, 3, 4, 2]
+        assert_eq!(drag_order(&over, Some(2), Some(3)), Some(start));
     }
 }
 
