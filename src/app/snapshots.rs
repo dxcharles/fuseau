@@ -275,7 +275,7 @@ fn the_gear_opens_the_settings() {
     assert!(!app.settings_open);
 }
 
-/// The foot of the panel leads to Fuseau's page, and to a newer release
+/// The foot of the panel leads to Fuseau's releases, and to a newer release
 /// once one is known. Turning the check off forgets it.
 #[test]
 fn the_settings_link_to_github_and_a_newer_release() {
@@ -300,14 +300,17 @@ fn the_settings_link_to_github_and_a_newer_release() {
     };
     let mut app = scene();
     let _ = app.update(Message::ToggleSettings);
-    assert_eq!(pages(&app), [crate::update::HOME]);
+    assert_eq!(pages(&app), [crate::update::RELEASES]);
     // Tests never ask the network, however long they run.
     let start = app.last_frame;
     run_frames(&mut app, start, 1);
     assert_eq!((app.update, app.update_due), (None, None));
     let newer = crate::update::Version::current().next();
     let _ = app.update(Message::Released(Some(newer)));
-    assert_eq!(pages(&app), [crate::update::HOME, crate::update::LATEST]);
+    assert_eq!(
+        pages(&app),
+        [crate::update::RELEASES, crate::update::LATEST]
+    );
     if std::env::var_os("FUSEAU_UPDATE_SNAPSHOTS").as_deref() == Some(std::ffi::OsStr::new("1")) {
         render(&app, 1400, 900)
             .save_png("target/settings-update.png")

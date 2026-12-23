@@ -321,7 +321,7 @@ impl App {
                     .size(12)
                     .color(p.muted),
                 text("·").size(12).color(p.muted),
-                link(p, "GitHub", update::HOME),
+                link(p, "GitHub", update::RELEASES),
                 space::horizontal(),
                 chip(p, "Reset shared settings", Message::ResetSettings),
             ]

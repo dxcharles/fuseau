@@ -1,4 +1,4 @@
-//! Fuseau's page on GitHub, and whether a newer release is out.
+//! Fuseau's releases on GitHub, and whether a newer release is out.
 //!
 //! The check is the only thing Fuseau asks of the network. It sends one
 //! request for the address of the latest release, which GitHub answers with
@@ -11,7 +11,8 @@
 
 use std::process::{Command, Stdio};
 
-pub const HOME: &str = "https://github.com/dxcharles/fuseau";
+/// Every release, with its notes and packages.
+pub const RELEASES: &str = "https://github.com/dxcharles/fuseau/releases";
 /// GitHub sends this on to the newest release that isn't a prerelease.
 pub const LATEST: &str = "https://github.com/dxcharles/fuseau/releases/latest";
 const TAG: &str = "https://github.com/dxcharles/fuseau/releases/tag/v";
