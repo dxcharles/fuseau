@@ -50,10 +50,29 @@ impl std::fmt::Display for Version {
     }
 }
 
-/// The latest release, if it is newer than this program. Waits for the
-/// network, up to a quarter of a minute: call it off the main thread.
-pub fn newer() -> Option<Version> {
-    latest().filter(|latest| *latest > Version::current())
+/// What asking GitHub for the latest release came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    /// A release newer than this program is out.
+    Newer(Version),
+    /// This program is the latest release, or ahead of it.
+    Current,
+    /// No curl, no network, or an answer that names no release.
+    Silent,
+}
+
+/// Ask whether a newer release is out. Waits for the network, up to a
+/// quarter of a minute: call it off the main thread.
+pub fn ask() -> Answer {
+    answer(latest())
+}
+
+fn answer(latest: Option<Version>) -> Answer {
+    match latest {
+        Some(latest) if latest > Version::current() => Answer::Newer(latest),
+        Some(_) => Answer::Current,
+        None => Answer::Silent,
+    }
 }
 
 fn latest() -> Option<Version> {
@@ -174,7 +193,19 @@ mod tests {
     fn github_names_the_latest_release() {
         let latest = latest().expect("no answer from GitHub");
         assert!(latest >= Version(0, 1, 52), "{latest}");
-        assert_eq!(newer().is_some(), latest > Version::current());
+        assert_eq!(
+            matches!(ask(), Answer::Newer(_)),
+            latest > Version::current()
+        );
+    }
+
+    #[test]
+    fn only_a_later_release_is_newer() {
+        let ours = Version::current();
+        assert_eq!(answer(Some(ours.next())), Answer::Newer(ours.next()));
+        assert_eq!(answer(Some(ours)), Answer::Current);
+        assert_eq!(answer(Some(Version(0, 0, 1))), Answer::Current);
+        assert_eq!(answer(None), Answer::Silent);
     }
 
     #[test]

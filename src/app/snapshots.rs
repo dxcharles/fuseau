@@ -306,7 +306,8 @@ fn the_settings_link_to_github_and_a_newer_release() {
     run_frames(&mut app, start, 1);
     assert_eq!((app.update, app.update_due), (None, None));
     let newer = crate::update::Version::current().next();
-    let _ = app.update(Message::Released(Some(newer)));
+    let newer = crate::update::Answer::Newer(newer);
+    let _ = app.update(Message::Released(newer));
     // On Linux the panel has one more setting, and the notice pushes its
     // foot out of this window: look for the notice alone.
     assert!(pages(&app).contains(&crate::update::LATEST));
@@ -321,10 +322,59 @@ fn the_settings_link_to_github_and_a_newer_release() {
         (None, vec![crate::update::RELEASES])
     );
     // An answer already on its way is dropped too.
-    let _ = app.update(Message::Released(Some(newer)));
+    let _ = app.update(Message::Released(newer));
     assert_eq!(app.update, None);
     let _ = app.update(Message::ResetSettings);
     assert!(app.settings.check_updates);
+}
+
+/// Check now asks at once, daily check or not, and says what came of it
+/// until the settings are next opened.
+#[test]
+fn check_now_reports_what_it_finds() {
+    use crate::update::Answer;
+    let mut app = scene();
+    let _ = app.update(Message::ToggleSettings);
+    // The button is in the panel, left of the switch.
+    let click = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+    let found = (1100..1340).step_by(6).any(|x| {
+        (150..225).any(|y| {
+            let at = iced::Point::new(x as f32, y as f32 * 4.);
+            messages(&app, at, click.clone())
+                .iter()
+                .any(|m| matches!(m, Message::CheckNow))
+        })
+    });
+    assert!(found);
+    let _ = app.update(Message::SetCheckUpdates(false));
+    let _ = app.update(Message::CheckNow);
+    assert_eq!(app.asked, Asked::Asking);
+    // The day until the next daily check starts over.
+    assert!(app.update_due.is_some());
+    let _ = app.update(Message::Released(Answer::Silent));
+    assert_eq!((app.asked, app.update), (Asked::Silent, None));
+    let _ = app.update(Message::CheckNow);
+    let _ = app.update(Message::Released(Answer::Current));
+    assert_eq!((app.asked, app.update), (Asked::Current, None));
+    // Unasked, with the daily check off, an answer changes nothing.
+    let newer = crate::update::Version::current().next();
+    let _ = app.update(Message::Released(Answer::Newer(newer)));
+    assert_eq!((app.asked, app.update), (Asked::Current, None));
+    let _ = app.update(Message::CheckNow);
+    let _ = app.update(Message::Released(Answer::Newer(newer)));
+    assert_eq!((app.asked, app.update), (Asked::Not, Some(newer)));
+    // No answer leaves the release already found; a later one withdraws it.
+    let _ = app.update(Message::CheckNow);
+    let _ = app.update(Message::Released(Answer::Silent));
+    assert_eq!((app.asked, app.update), (Asked::Silent, Some(newer)));
+    // Closing the settings puts the report away, but not a check under way.
+    let _ = app.update(Message::ToggleSettings);
+    assert_eq!((app.asked, app.update), (Asked::Not, Some(newer)));
+    let _ = app.update(Message::CheckNow);
+    let _ = app.update(Message::ToggleSettings);
+    assert_eq!(app.asked, Asked::Asking);
+    let _ = app.update(Message::Released(Answer::Current));
+    assert_eq!((app.asked, app.update), (Asked::Current, None));
 }
 
 #[test]

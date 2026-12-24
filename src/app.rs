@@ -374,6 +374,23 @@ pub struct App {
     update: Option<update::Version>,
     /// When to ask again; None asks at the next frame.
     update_due: Option<Instant>,
+    /// How the check the user asked for in the settings stands.
+    asked: Asked,
+}
+
+/// A check for a newer release that the user asked for. The daily one
+/// says nothing unless it finds a release.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Asked {
+    /// Not since the settings were opened.
+    #[default]
+    Not,
+    /// The answer is on its way.
+    Asking,
+    /// This is the latest release.
+    Current,
+    /// GitHub gave no answer.
+    Silent,
 }
 
 #[derive(Debug, Clone)]
@@ -492,8 +509,10 @@ pub enum Message {
     DismissToast,
     /// Look for newer releases, or stop looking.
     SetCheckUpdates(bool),
-    /// The answer: a release newer than this program, if there is one.
-    Released(Option<update::Version>),
+    /// Look for a newer release now, whether or not Fuseau looks daily.
+    CheckNow,
+    /// What GitHub said of the latest release.
+    Released(update::Answer),
     /// Show one of Fuseau's own pages in the browser.
     Open(&'static str),
 }
@@ -562,6 +581,7 @@ impl App {
             reveal: menu_bar::Reveal::new(Instant::now()),
             update: None,
             update_due: None,
+            asked: Asked::Not,
         };
         app.rebuild();
         if read_only {
@@ -876,12 +896,18 @@ impl App {
         {
             return Task::none();
         }
+        self.ask_release(at)
+    }
+
+    /// Ask now, and again a day from now.
+    fn ask_release(&mut self, at: Instant) -> Task<Message> {
         self.update_due = Some(at + UPDATE_INTERVAL);
+        if cfg!(test) {
+            return Task::none();
+        }
         let (answer, found) = iced::futures::channel::oneshot::channel();
-        std::thread::spawn(move || answer.send(update::newer()));
-        // No answer and no newer release leave what was found before.
-        Task::future(async { found.await.ok().flatten() })
-            .and_then(|update| Task::done(Message::Released(Some(update))))
+        std::thread::spawn(move || answer.send(update::ask()));
+        Task::future(async { found.await.unwrap_or(update::Answer::Silent) }).map(Message::Released)
     }
 
     /// The least time between two frames.
@@ -1658,6 +1684,10 @@ impl App {
                 self.editing = None;
                 self.search = None;
                 self.settings_open = !self.settings_open;
+                // What a check found is news once, not a standing claim.
+                if self.asked != Asked::Asking {
+                    self.asked = Asked::Not;
+                }
                 self.reveal.dropdown(false, self.last_frame);
             }
             Message::SetRayTraced(on) | Message::SetWindingCrowns(on) => {
@@ -1752,12 +1782,40 @@ impl App {
                 // Off forgets what was found; on asks at the next frame.
                 self.update = None;
                 self.update_due = None;
+                self.asked = Asked::Not;
                 self.persist();
             }
-            Message::Released(update) => {
+            Message::CheckNow => {
+                if self.asked != Asked::Asking {
+                    self.asked = Asked::Asking;
+                    return self.ask_release(self.last_frame);
+                }
+            }
+            Message::Released(answer) => {
+                let asked = self.asked == Asked::Asking;
                 // An answer can come back after the check was turned off.
-                if self.settings.check_updates {
-                    self.update = update;
+                if asked || self.settings.check_updates {
+                    match answer {
+                        update::Answer::Newer(update) => {
+                            self.update = Some(update);
+                            if asked {
+                                self.asked = Asked::Not;
+                            }
+                        }
+                        update::Answer::Current => {
+                            self.update = None;
+                            if asked {
+                                self.asked = Asked::Current;
+                            }
+                        }
+                        // The daily check keeps quiet, and keeps what an
+                        // earlier one found.
+                        update::Answer::Silent => {
+                            if asked {
+                                self.asked = Asked::Silent;
+                            }
+                        }
+                    }
                 }
             }
             Message::Open(url) => {

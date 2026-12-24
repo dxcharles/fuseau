@@ -298,10 +298,17 @@ impl App {
         let content = content.push(setting(
             p,
             "Check for updates",
-            switch(self.settings.check_updates, Message::SetCheckUpdates),
+            row![
+                chip(p, "Check now", Message::CheckNow),
+                switch(self.settings.check_updates, Message::SetCheckUpdates),
+            ]
+            .spacing(10)
+            .align_y(Center),
         ));
-        let content = match self.update {
-            Some(update) => content.push(
+        // What a check found, when there is something to say.
+        let content = match (self.asked, self.update) {
+            (Asked::Asking, _) => content.push(text("Checking…").size(13).color(p.muted)),
+            (_, Some(update)) => content.push(
                 row![
                     text(format!("Fuseau {update} is available"))
                         .size(13)
@@ -311,7 +318,15 @@ impl App {
                 ]
                 .align_y(Center),
             ),
-            None => content,
+            (Asked::Current, None) => {
+                content.push(text("Fuseau is up to date").size(13).color(p.label))
+            }
+            (Asked::Silent, None) => content.push(
+                text("No answer from GitHub. Try again later.")
+                    .size(13)
+                    .color(p.muted),
+            ),
+            (Asked::Not, None) => content,
         };
         // Last, and apart: it undoes everything above at once.
         let content = content.push(space().height(6)).push(
