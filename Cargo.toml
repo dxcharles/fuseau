@@ -1,6 +1,6 @@
 [package]
 name = "fuseau"
-version = "0.1.55"
+version = "0.1.56"
 edition = "2024"
 description = "A world clock with fine mechanical watch faces"
 license = "MIT OR Apache-2.0"
@@ -52,7 +52,9 @@ tiny-skia = "0.11"
 winresource = "0.1"
 
 # CPU rendering and clipping changes are documented in vendor/iced_tiny_skia/README.md,
-# GPU anti-aliasing changes in vendor/iced_wgpu/README.md.
+# GPU anti-aliasing changes in vendor/iced_wgpu/README.md. cryoglyph is only
+# patched to require a fixed lru: see vendor/cryoglyph/README.md.
 [patch.crates-io]
+cryoglyph = { path = "vendor/cryoglyph" }
 iced_tiny_skia = { path = "vendor/iced_tiny_skia" }
 iced_wgpu = { path = "vendor/iced_wgpu" }
